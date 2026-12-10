@@ -105,6 +105,7 @@ static void* inotify_thread(void* arg)
 	fs_entry * new_entry;
 	fs_entry * old_entry;
 	filefoundinfo fileinfo;
+	char * path;
 	uint32_t handle[3];
 	char inotify_buffer[INOTIFY_RD_BUF_SIZE] __attribute__ ((aligned(__alignof__(struct inotify_event))));
 	const struct inotify_event *event;
@@ -228,6 +229,15 @@ static void* inotify_thread(void* arg)
 								modified_entry = search_entry(ctx->fs_db, &fileinfo, entry->handle, entry->storage_id);
 								if( modified_entry )
 								{
+									path = build_full_path( ctx->fs_db, mtp_get_storage_root( ctx, modified_entry->storage_id ), modified_entry );
+									if( path )
+									{
+										if( fs_entry_stat( path, &fileinfo ) && !fileinfo.isdirectory )
+											modified_entry->size = fileinfo.size;
+
+										free( path );
+									}
+
 									// Send an "ObjectInfoChanged" (0x4007) MTP event message with the entry handle.
 									handle[0] = modified_entry->handle;
 									send_event_flag = 1;
