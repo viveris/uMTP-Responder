@@ -546,6 +546,15 @@ fs_entry * get_entry_by_handle_and_storageid(fs_handles_db * db, uint32_t handle
 	return NULL;
 }
 
+static int external_symlinks_allowed(fs_handles_db * db, fs_entry * entry)
+{
+	uint32_t flags;
+
+	flags = mtp_get_storage_flags(db->mtp_ctx, entry->storage_id);
+
+	return flags != 0xFFFFFFFF && ( flags & UMTP_STORAGE_EXTERNAL_SYMLINKS );
+}
+
 char * build_full_path(fs_handles_db * db,char * root_path,fs_entry * entry)
 {
 	int totallen,namelen;
@@ -699,7 +708,10 @@ char * build_full_path(fs_handles_db * db,char * root_path,fs_entry * entry)
 			return NULL;
 		}
 
-		if( strncmp(root_path, retpath, root_path_len ) )
+		// The prefix must end on a path component: "/data" does not contain "/data2".
+		if( ( strncmp(root_path, retpath, root_path_len ) ||
+			( root_path[root_path_len - 1] != '/' && retpath[root_path_len] != '/' && retpath[root_path_len] != '\0' ) ) &&
+			!external_symlinks_allowed(db, entry) )
 		{
 			// Different Storage root path ! System path traversal attempt ?
 			PRINT_ERROR("build_full_path : Storage root folder mismatch !");
