@@ -23,3 +23,10 @@ jobs:
         make USE_SYSLOG=1
         make clean
         make OLD_FUNCTIONFS_DESCRIPTORS=1
+    - name: meson
+      run: |
+        sudo apt-get install meson
+        meson setup build
+        meson compile -C build
+        meson setup build-debug --buildtype debug -Dsystemd=true -Duse_syslog=true -Dusb_ss_support=true
+        meson compile -C build-debug
