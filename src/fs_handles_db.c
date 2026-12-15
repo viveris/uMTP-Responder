@@ -699,7 +699,9 @@ char * build_full_path(fs_handles_db * db,char * root_path,fs_entry * entry)
 			return NULL;
 		}
 
-		if( strncmp(root_path, retpath, root_path_len ) )
+		// The prefix must end on a path component: "/data" does not contain "/data2".
+		if( strncmp(root_path, retpath, root_path_len ) ||
+			( root_path[root_path_len - 1] != '/' && retpath[root_path_len] != '/' && retpath[root_path_len] != '\0' ) )
 		{
 			// Different Storage root path ! System path traversal attempt ?
 			PRINT_ERROR("build_full_path : Storage root folder mismatch !");
