@@ -229,27 +229,3 @@ int sanitize_name(char *str, int max_len)
 
 	return 1;
 }
-
-int check_realpath(char *rootpath, char *pathtocheck)
-{
-	int i;
-	char * realp;
-
-	realp = realpath( pathtocheck, NULL);
-	if(!realp)
-		return 0;
-
-	i = 0;
-	while( rootpath[i] )
-	{
-		if( rootpath[i] != realp[i] )
-		{
-			free(realp);
-			return 0;
-		}
-	}
-
-	free(realp);
-
-	return 1;
-}
