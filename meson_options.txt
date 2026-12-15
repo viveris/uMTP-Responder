@@ -1,0 +1,4 @@
+option('systemd', type: 'boolean', value: false, description: 'Enable systemd notify support')
+option('use_syslog', type: 'boolean', value: false, description: 'Enable syslog support')
+option('old_functionfs_descriptors', type: 'boolean', value: false, description: 'Enable old-style FunctionFS descriptors (kernels before 3.15)')
+option('usb_ss_support', type: 'boolean', value: false, description: 'Enable USB 3.0 SuperSpeed support')
