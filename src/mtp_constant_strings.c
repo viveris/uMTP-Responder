@@ -108,6 +108,7 @@ const propertystring property_codes[]=
 {
 	{ "MTP_DEVICE_PROPERTY_SYNCHRONIZATION_PARTNER",       0xD401 },
 	{ "MTP_DEVICE_PROPERTY_DEVICE_FRIENDLY_NAME",          0xD402 },
+	{ "MTP_DEVICE_PROPERTY_DEVICE_ICON",                   0xD405 },
 	{ "MTP_DEVICE_PROPERTY_IMAGE_SIZE",                    0x5003 },
 	{ "MTP_DEVICE_PROPERTY_BATTERY_LEVEL",                 0x5001 },
 	{ "MTP_DEVICE_PROPERTY_PERCEIVED_DEVICE_TYPE",         0xD407 },

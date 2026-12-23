@@ -29,6 +29,10 @@
 #include <pthread.h>
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -282,9 +286,87 @@ const profile_property dev_properties[]=
 	{MTP_DEVICE_PROPERTY_BATTERY_LEVEL,                    MTP_TYPE_UINT8,     0x00,   0x00000000           , 0x000000000 , 0x01 },
 	{MTP_DEVICE_PROPERTY_DEVICE_FRIENDLY_NAME,             MTP_TYPE_STR,       0x00,   0x00000000           , 0x000000000 , 0x00 },
 	{MTP_DEVICE_PROPERTY_PERCEIVED_DEVICE_TYPE,            MTP_TYPE_UINT32,    0x00,   0x00000000           , 0x000000000 , 0x00 },
+	{MTP_DEVICE_PROPERTY_DEVICE_ICON,                      MTP_TYPE_AUINT8,    0x00,   0x00000000           , 0x000000000 , 0x00 },
 
 	{0xFFFF,                                               MTP_TYPE_UINT32,    0x00,   0x00000000           , 0x000000000 , 0x00 }
 };
+
+static int poke_icon(mtp_ctx * ctx, void * buffer, int ofs, int maxsize)
+{
+	const char *path = ctx->usb_cfg.device_icon;
+	unsigned char *data = NULL;
+	struct stat st;
+	int fd, size, avail, rd = 0;
+	ssize_t len;
+
+	if(ofs < 0)
+		return ofs;
+
+	if(!path[0])
+		return -1;
+
+	fd = open(path, O_RDONLY);
+	if(fd < 0)
+	{
+		PRINT_ERROR("poke_icon : Can't open %s !", path);
+		return -1;
+	}
+
+	if(fstat(fd, &st) < 0 || !S_ISREG(st.st_mode) || st.st_size <= 0)
+	{
+		PRINT_ERROR("poke_icon : Invalid icon file %s !", path);
+		close(fd);
+		return -1;
+	}
+
+	if(maxsize < 4 || ofs > maxsize - 4 || st.st_size > (off_t)(maxsize - 4 - ofs))
+	{
+		avail = (maxsize >= 4 && ofs <= maxsize - 4) ? (maxsize - 4 - ofs) : 0;
+		PRINT_ERROR("poke_icon : Icon %s too large (%lld > %d bytes), increase usb_max_wr_buffer_size",
+			    path, (long long)st.st_size, avail);
+		close(fd);
+		return -1;
+	}
+
+	size = (int)st.st_size;
+	data = malloc(size);
+	if(!data)
+	{
+		PRINT_ERROR("poke_icon : Allocation failed (%d bytes)", size);
+		close(fd);
+		return -1;
+	}
+
+	while(rd < size)
+	{
+		len = read(fd, data + rd, size - rd);
+		if(len < 0)
+		{
+			if(errno == EINTR)
+				continue;
+			PRINT_ERROR("poke_icon : Failed to read %s !", path);
+			free(data);
+			close(fd);
+			return -1;
+		}
+		if(!len)
+			break;
+		rd += (int)len;
+	}
+
+	close(fd);
+
+	if(rd <= 0)
+	{
+		free(data);
+		return -1;
+	}
+
+	ofs = poke_array(buffer, ofs, maxsize, rd, 1, data, 1);
+	free(data);
+
+	return ofs;
+}
 
 int is_device_property_supported(mtp_ctx * ctx, uint32_t prop_code)
 {
@@ -296,6 +378,17 @@ int is_device_property_supported(mtp_ctx * ctx, uint32_t prop_code)
 
 		case MTP_DEVICE_PROPERTY_PERCEIVED_DEVICE_TYPE:
 			return ctx->usb_cfg.perceived_device_type != 0;
+		break;
+
+		case MTP_DEVICE_PROPERTY_DEVICE_ICON:
+			if(ctx->usb_cfg.device_icon[0])
+			{
+				struct stat st;
+
+				if(stat(ctx->usb_cfg.device_icon, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0)
+					return 1;
+			}
+			return 0;
 		break;
 
 		default:
@@ -459,6 +552,19 @@ int build_device_properties_dataset(mtp_ctx * ctx,void * buffer, int maxsize,uin
 				ofs = poke32(buffer, ofs, maxsize, dev_properties[i].default_value & 0xFFFFFFFF);
 				ofs = poke32(buffer, ofs, maxsize, dev_properties[i].default_value >> 32);
 			break;
+
+			case MTP_TYPE_AUINT8:
+				if(property_id == MTP_DEVICE_PROPERTY_DEVICE_ICON)
+				{
+					/* Empty AUINT8 default value (0 elements) */
+					ofs = poke32(buffer, ofs, maxsize, 0);
+					ofs = poke_icon(ctx, buffer, ofs, maxsize > 0 ? maxsize - 1 : 0);
+					if(ofs < 0)
+						return ofs;
+
+					break;
+				}
+				/* fall through */
 
 			default:
 				PRINT_ERROR("build_device_properties_dataset : Unsupported data type : 0x%.4X", dev_properties[i].data_type );
@@ -753,6 +859,10 @@ int build_DevicePropValue_dataset(mtp_ctx * ctx,void * buffer, int maxsize,uint3
 
 		case MTP_DEVICE_PROPERTY_SYNCHRONIZATION_PARTNER:
 			ofs = poke_string(buffer, ofs, maxsize, ctx->usb_cfg.synchronization_partner);
+		break;
+
+		case MTP_DEVICE_PROPERTY_DEVICE_ICON:
+			ofs = poke_icon(ctx, buffer, ofs, maxsize);
 		break;
 
 		default:
