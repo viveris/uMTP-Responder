@@ -36,6 +36,7 @@
 #include <sys/stat.h>
 #include <sys/fsuid.h>
 #include <unistd.h>
+#include <sys/syscall.h>
 #include <errno.h>
 
 #include "mtp.h"
@@ -418,6 +419,52 @@ int set_storage_giduid(mtp_ctx * ctx,uint32_t storage_id)
 
 		return set_giduid(ctx,uid,gid);
 	}
+
+	return -1;
+}
+
+int creation_time(const char * path, time_t *t)
+{
+#ifdef __NR_statx
+#ifndef STATX_BTIME
+#define STATX_BTIME         0x00000800U     /* Want/got stx_btime */
+#endif
+
+	/* From: musl-1.2.3/src/stat/fstatat.c */
+	struct statx {
+		uint32_t stx_mask;
+		uint32_t stx_blksize;
+		uint64_t stx_attributes;
+		uint32_t stx_nlink;
+		uint32_t stx_uid;
+		uint32_t stx_gid;
+		uint16_t stx_mode;
+		uint16_t pad1;
+		uint64_t stx_ino;
+		uint64_t stx_size;
+		uint64_t stx_blocks;
+		uint64_t stx_attributes_mask;
+		struct {
+			int64_t tv_sec;
+			uint32_t tv_nsec;
+			int32_t pad;
+		} stx_atime, stx_btime, stx_ctime, stx_mtime;
+		uint32_t stx_rdev_major;
+		uint32_t stx_rdev_minor;
+		uint32_t stx_dev_major;
+		uint32_t stx_dev_minor;
+		uint64_t spare[14];
+	} stx;
+
+	int ret = syscall(__NR_statx, AT_FDCWD, path, 0, STATX_BTIME, &stx);
+	if (ret < 0)
+		return ret;
+
+	if (stx.stx_mask & STATX_BTIME) {
+		*t = stx.stx_btime.tv_sec;
+		return 0;
+	}
+#endif
 
 	return -1;
 }
