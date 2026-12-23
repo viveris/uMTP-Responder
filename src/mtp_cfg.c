@@ -327,6 +327,11 @@ void mtp_add_storage_from_line(mtp_ctx * context, char * line, int idx)
 				flags |= (UMTP_STORAGE_LOCKABLE | UMTP_STORAGE_LOCKED);
 			}
 
+			if(test_flag(options, "external_symlinks",NULL))
+			{
+				flags |= UMTP_STORAGE_EXTERNAL_SYMLINKS;
+			}
+
 			if(test_flag(options, "uid",tmpstr))
 			{
 				uid = atoi(tmpstr);
