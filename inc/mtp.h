@@ -32,6 +32,7 @@ extern volatile sig_atomic_t shutdown_requested;
 
 #define MAX_STORAGE_NB 16
 #define MAX_CFG_STRING_SIZE 512
+#define MAX_EVENT_WRITERS 2 // inotify and msgqueue threads
 
 #pragma pack(1)
 
@@ -153,6 +154,14 @@ typedef struct mtp_ctx_
 	pthread_t msgqueue_thread;
 	volatile int msgqueue_thread_running;
 
+	// Protects usb_ctx against its release while an event is being sent.
+	pthread_mutex_t event_mutex;
+	struct
+	{
+		int active;
+		pthread_t thread;
+	}event_writers[MAX_EVENT_WRITERS];
+
 	int no_inotify;
 
 	int sync_when_close;
@@ -175,6 +184,7 @@ mtp_ctx * mtp_init_responder();
 
 int  mtp_incoming_packet(mtp_ctx * ctx);
 void mtp_set_usb_handle(mtp_ctx * ctx, void * handle, uint32_t max_packet_size);
+void mtp_release_usb_handle(mtp_ctx * ctx);
 void mtp_stop_thread(pthread_t thread, volatile int * running);
 
 int mtp_load_config_file(mtp_ctx * context, const char * conffile);

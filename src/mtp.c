@@ -112,6 +112,9 @@ mtp_ctx * mtp_init_responder()
 		if( pthread_mutex_init (&ctx->cancel_mutex, &ctx->cancel_mutex_attr ) )
 			goto init_error;
 
+		if( pthread_mutex_init (&ctx->event_mutex, NULL ) )
+			goto init_error;
+
 		// Start the threads once everything they use is ready.
 		inotify_handler_init( ctx );
 		msgqueue_handler_init( ctx );
@@ -720,8 +723,47 @@ int mtp_incoming_packet(mtp_ctx * ctx)
 
 void mtp_set_usb_handle(mtp_ctx * ctx, void * handle, uint32_t max_packet_size)
 {
+	pthread_mutex_lock( &ctx->event_mutex );
+
 	ctx->usb_ctx = handle;
 	ctx->max_packet_size = max_packet_size;
+
+	pthread_mutex_unlock( &ctx->event_mutex );
+}
+
+// Detach the usb context and wait the end of the events being sent.
+// The I/O thread must be stopped before calling this function.
+void mtp_release_usb_handle(mtp_ctx * ctx)
+{
+	int i,pending;
+
+	pthread_mutex_lock( &ctx->event_mutex );
+
+	// No new event from now.
+	ctx->usb_ctx = NULL;
+
+	do
+	{
+		pending = 0;
+		for( i = 0; i < MAX_EVENT_WRITERS; i++ )
+		{
+			if( ctx->event_writers[i].active )
+			{
+				// Unblock the pending write.
+				pthread_kill( ctx->event_writers[i].thread, SIGUSR1 );
+				pending = 1;
+			}
+		}
+
+		if( pending )
+		{
+			pthread_mutex_unlock( &ctx->event_mutex );
+			usleep(1000);
+			pthread_mutex_lock( &ctx->event_mutex );
+		}
+	}while( pending );
+
+	pthread_mutex_unlock( &ctx->event_mutex );
 }
 
 // Wait the end of a thread. The caller must have set its stop condition.
@@ -979,20 +1021,56 @@ uint32_t mtp_get_storage_flags(mtp_ctx * ctx, uint32_t storage_id)
 	return 0xFFFFFFFF;
 }
 
+// Must be called without holding inotify_mutex : the write blocks until the host reads the event.
 int mtp_push_event(mtp_ctx * ctx, uint32_t event, int nbparams, uint32_t * parameters )
 {
 	unsigned char event_buffer[64];
 	int size;
 	int ret;
+	int i,session_opened;
+	void * usb_ctx;
+
+	// No event outside of a session.
+	if( pthread_mutex_lock( &ctx->inotify_mutex ) )
+		return -1;
+
+	session_opened = ( ctx->fs_db != NULL );
 
 	size = build_event_dataset( ctx, event_buffer, sizeof(event_buffer), event , ctx->session_id, 0x00000000, nbparams, parameters);
-	if(size < 0)
+
+	pthread_mutex_unlock( &ctx->inotify_mutex );
+
+	if( !session_opened || size < 0 )
 		return -1;
 
 	PRINT_DEBUG("mtp_push_event : Event packet buffer - %d Bytes :",size);
 	PRINT_DEBUG_BUF(event_buffer, size);
 
-	ret = write_usb(ctx->usb_ctx,EP_DESCRIPTOR_INT_IN,event_buffer,size);
+	// Register this write, to keep the usb context valid until its end.
+	pthread_mutex_lock( &ctx->event_mutex );
+
+	usb_ctx = ctx->usb_ctx;
+
+	i = 0;
+	while( i < MAX_EVENT_WRITERS && ctx->event_writers[i].active )
+		i++;
+
+	if( !usb_ctx || i == MAX_EVENT_WRITERS )
+	{
+		pthread_mutex_unlock( &ctx->event_mutex );
+		return -1;
+	}
+
+	ctx->event_writers[i].thread = pthread_self();
+	ctx->event_writers[i].active = 1;
+
+	pthread_mutex_unlock( &ctx->event_mutex );
+
+	ret = write_usb(usb_ctx,EP_DESCRIPTOR_INT_IN,event_buffer,size);
+
+	pthread_mutex_lock( &ctx->event_mutex );
+	ctx->event_writers[i].active = 0;
+	pthread_mutex_unlock( &ctx->event_mutex );
 
 	PRINT_DEBUG("write_usb return: %d", ret );
 
