@@ -202,7 +202,7 @@ int parse_incoming_dataset(mtp_ctx * ctx,void * datain,int size,uint32_t * newha
 	char * parent_folder;
 	char * tmp_path;
 	int tmp_path_len;
-	uint32_t storage_flags;
+	uint32_t response_code;
 	int i,ret_code,ret;
 	fs_entry * entry;
 	int file;
@@ -217,18 +217,8 @@ int parse_incoming_dataset(mtp_ctx * ctx,void * datain,int size,uint32_t * newha
 
 	PRINT_DEBUG("Incoming dataset : %d bytes (raw) %d bytes, operation 0x%x, code 0x%x, tx_id: %x",size,tmp_hdr->length,tmp_hdr->operation,tmp_hdr->code ,tmp_hdr->tx_id );
 
-	storage_flags = mtp_get_storage_flags(ctx, storage_id);
-	if( storage_flags == 0xFFFFFFFF )
-	{
-		PRINT_DEBUG("%s : Storage 0x%.8x is Invalid !", __func__, storage_id);
-		return MTP_RESPONSE_INVALID_STORAGE_ID;
-	}
-
-	if( (storage_flags & UMTP_STORAGE_READONLY) )
-	{
-		PRINT_DEBUG("%s : Storage 0x%.8x is Read only !", __func__, storage_id);
-		return MTP_RESPONSE_STORE_READ_ONLY;
-	}
+	if( check_storage_access( ctx, storage_id, 1, &response_code) )
+		return response_code;
 
 	dataset_ptr = (datain + sizeof(MTP_PACKET_HEADER));
 
@@ -468,49 +458,54 @@ int check_and_send_USB_ZLP(mtp_ctx * ctx , int size)
 	return 0;
 }
 
-int check_handle_access( mtp_ctx * ctx, fs_entry * entry, uint32_t handle, int wraccess, uint32_t * response)
+// Check that a storage is present, mounted, unlocked and writable (if wraccess is set).
+// Returns 0 if the access is allowed.
+int check_storage_access( mtp_ctx * ctx, uint32_t storage_id, int wraccess, uint32_t * response)
 {
 	uint32_t storage_flags;
 
+	storage_flags = mtp_get_storage_flags(ctx, storage_id);
+	if( storage_flags == 0xFFFFFFFF )
+	{
+		PRINT_DEBUG("check_storage_access : Storage 0x%.8x is Invalid !",storage_id);
+
+		if( response )
+			*response = MTP_RESPONSE_INVALID_STORAGE_ID;
+
+		return 1;
+	}
+
+	if( storage_flags & (UMTP_STORAGE_LOCKED | UMTP_STORAGE_NOTMOUNTED) )
+	{
+		PRINT_DEBUG("check_storage_access : Storage 0x%.8x is locked or not mounted !",storage_id);
+
+		if( response )
+			*response = MTP_RESPONSE_STORE_NOT_AVAILABLE;
+
+		return 1;
+	}
+
+	if( (storage_flags & UMTP_STORAGE_READONLY) && wraccess )
+	{
+		PRINT_DEBUG("check_storage_access : Storage 0x%.8x is Read only !",storage_id);
+
+		if( response )
+			*response = MTP_RESPONSE_STORE_READ_ONLY;
+
+		return 1;
+	}
+
+	return 0;
+}
+
+int check_handle_access( mtp_ctx * ctx, fs_entry * entry, uint32_t handle, int wraccess, uint32_t * response)
+{
 	if( !entry )
 	{
 		entry = get_entry_by_handle(ctx->fs_db, handle);
 	}
 
-	if(entry)
-	{
-		storage_flags = mtp_get_storage_flags(ctx, entry->storage_id);
-		if( storage_flags == 0xFFFFFFFF )
-		{
-			PRINT_DEBUG("check_handle_access : Storage 0x%.8x is Invalid !",entry->storage_id);
-
-			if( response )
-				*response = MTP_RESPONSE_INVALID_STORAGE_ID;
-
-			return 1;
-		}
-
-		if( (storage_flags & UMTP_STORAGE_LOCKED) )
-		{
-			PRINT_DEBUG("check_handle_access : Storage 0x%.8x is locked !",entry->storage_id);
-
-			if( response )
-				*response = MTP_RESPONSE_STORE_NOT_AVAILABLE;
-
-			return 1;
-		}
-
-		if( (storage_flags & UMTP_STORAGE_READONLY) && wraccess )
-		{
-			PRINT_DEBUG("check_handle_access : Storage 0x%.8x is Read only !",entry->storage_id);
-
-			if( response )
-				*response = MTP_RESPONSE_STORE_READ_ONLY;
-
-			return 1;
-		}
-	}
-	else
+	if( !entry )
 	{
 		PRINT_DEBUG("check_handle_access : Handle 0x%.8x is invalid !",handle);
 
@@ -520,7 +515,7 @@ int check_handle_access( mtp_ctx * ctx, fs_entry * entry, uint32_t handle, int w
 		return 1;
 	}
 
-	return 0;
+	return check_storage_access( ctx, entry->storage_id, wraccess, response);
 }
 
 int process_in_packet(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr, int rawsize)
