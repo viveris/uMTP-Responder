@@ -31,6 +31,7 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <errno.h>
 #include <sys/stat.h>
 
 #include "logs_out.h"
@@ -42,6 +43,33 @@
 
 #include "usb_gadget_fct.h"
 
+// Write the whole buffer. Returns 0 on success or the errno value on failure.
+static int write_file_data(mtp_ctx * ctx, int file, const unsigned char * buffer, int size)
+{
+	ssize_t ret;
+
+	while( size > 0 )
+	{
+		ret = write(file, buffer, size);
+		if( ret < 0 )
+		{
+			// Retry if interrupted, unless this is a transfer cancel request.
+			if( errno == EINTR && !ctx->cancel_req )
+				continue;
+
+			return errno;
+		}
+
+		if( !ret )
+			return EIO;
+
+		buffer += ret;
+		size -= ret;
+	}
+
+	return 0;
+}
+
 uint32_t mtp_op_SendObject(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr, int * size,uint32_t * ret_params, int * ret_params_size)
 {
 	uint32_t response_code;
@@ -51,6 +79,7 @@ uint32_t mtp_op_SendObject(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr, int
 	int flags;
 	mode_t mode;
 	int sz;
+	int write_err;
 
 	if(!ctx->fs_db)
 		return MTP_RESPONSE_SESSION_NOT_OPEN;
@@ -101,7 +130,10 @@ uint32_t mtp_op_SendObject(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr, int
 					{
 						ctx->transferring_file_data = 1;
 
-						lseek64(file, ctx->SendObjInfoOffset, SEEK_SET);
+						write_err = 0;
+
+						if( lseek64(file, ctx->SendObjInfoOffset, SEEK_SET) < 0 )
+							write_err = errno;
 
 						sz = *size - sizeof(MTP_PACKET_HEADER);
 						tmp_ptr = ((unsigned char*)mtp_packet_hdr) ;
@@ -109,10 +141,8 @@ uint32_t mtp_op_SendObject(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr, int
 
 						if(sz > 0)
 						{
-							if( write(file, tmp_ptr, sz) != sz)
-							{
-								// TODO : Handle this error case properly
-							}
+							if( !write_err )
+								write_err = write_file_data(ctx, file, tmp_ptr, sz);
 
 							ctx->SendObjInfoSize -= sz;
 						}
@@ -134,10 +164,9 @@ uint32_t mtp_op_SendObject(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr, int
 
 							if( sz >= 0 )
 							{
-								if( write(file, tmp_ptr, sz) != sz)
-								{
-									// TODO : Handle this error case properly
-								}
+								// After a write error, keep receiving the data to stay in sync with the host.
+								if( !write_err )
+									write_err = write_file_data(ctx, file, tmp_ptr, sz);
 
 								ctx->SendObjInfoSize -= sz;
 							}
@@ -159,7 +188,25 @@ uint32_t mtp_op_SendObject(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr, int
 							return MTP_RESPONSE_NO_RESPONSE;
 						}
 
-						response_code = MTP_RESPONSE_OK;
+						if( write_err )
+						{
+							PRINT_ERROR("MTP_OPERATION_SEND_OBJECT : File write error (%d) !", write_err);
+
+							response_code = posix_to_mtp_errcode(write_err);
+						}
+						else if( sz < 0 )
+						{
+							PRINT_ERROR("MTP_OPERATION_SEND_OBJECT : USB read error !");
+
+							response_code = MTP_RESPONSE_INCOMPLETE_TRANSFER;
+						}
+						else
+						{
+							// Transfer done. On failure the handle is kept to let the host retry.
+							ctx->SendObjInfoHandle = 0xFFFFFFFF;
+
+							response_code = MTP_RESPONSE_OK;
+						}
 					}
 				}
 				else
