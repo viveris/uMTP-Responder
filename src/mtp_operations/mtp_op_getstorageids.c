@@ -44,6 +44,9 @@ uint32_t mtp_op_GetStorageIDs(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr, 
 	if(!ctx->fs_db)
 		return MTP_RESPONSE_SESSION_NOT_OPEN;
 
+	if( pthread_mutex_lock( &ctx->inotify_mutex ) )
+		return MTP_RESPONSE_GENERAL_ERROR;
+
 	ofs = build_response(ctx, mtp_packet_hdr->tx_id, MTP_CONTAINER_TYPE_DATA, mtp_packet_hdr->code, ctx->wrbuffer, ctx->usb_wr_buffer_max_size, 0,0);
 	if(ofs < 0)
 		goto error;
@@ -77,9 +80,12 @@ uint32_t mtp_op_GetStorageIDs(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr, 
 
 	*size = ofs;
 
+	pthread_mutex_unlock( &ctx->inotify_mutex );
+
 	return MTP_RESPONSE_OK;
 
 error:
+	pthread_mutex_unlock( &ctx->inotify_mutex );
 
 	return MTP_RESPONSE_GENERAL_ERROR;
 }

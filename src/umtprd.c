@@ -100,7 +100,10 @@ static int main_thread(const char *conffile)
 		return -1;
 	}
 
+	// The message queue thread is already running.
+	pthread_mutex_lock( &mtp_context->inotify_mutex );
 	mtp_load_config_file(mtp_context, conffile);
+	pthread_mutex_unlock( &mtp_context->inotify_mutex );
 
 	loop_continue = mtp_context->usb_cfg.loop_on_disconnect;
 
