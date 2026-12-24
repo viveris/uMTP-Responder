@@ -31,6 +31,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include "mtp.h"
 #include "mtp_helpers.h"
@@ -202,6 +203,13 @@ mtp_size send_file_data( mtp_ctx * ctx, fs_entry * entry,mtp_offset offset, mtp_
 	return actualsize;
 }
 
+static int is_symlink(const char * path)
+{
+	struct stat64 st;
+
+	return !lstat64(path, &st) && S_ISLNK(st.st_mode);
+}
+
 int delete_db_tree(mtp_ctx * ctx, fs_entry * entry, int depth)
 {
 	int fcnt,tmp_fcnt;
@@ -218,7 +226,10 @@ int delete_db_tree(mtp_ctx * ctx, fs_entry * entry, int depth)
 	{
 		if(!(entry_tmp->flags & ENTRY_IS_DELETED))
 		{
-			if(entry_tmp->flags & ENTRY_IS_DIR)
+			path = build_object_path(ctx->fs_db, mtp_get_storage_root(ctx, entry_tmp->storage_id), entry_tmp);
+
+			// Don't enter the symbolic links : only the link itself must be removed.
+			if( (entry_tmp->flags & ENTRY_IS_DIR) && !( path && is_symlink(path) ) )
 			{
 				// enter the subdir
 				if( depth < 64 )
@@ -237,15 +248,12 @@ int delete_db_tree(mtp_ctx * ctx, fs_entry * entry, int depth)
 				if( !tmp_fcnt )
 				{
 					// try to remove the folder and all subdirs and files (unregistered files and folders included)
-					path = build_full_path(ctx->fs_db, mtp_get_storage_root(ctx, entry_tmp->storage_id), entry_tmp);
 					if (path)
 					{
 						if( fs_remove_tree( path ) )
 							fcnt++;
 						else
 							entry_tmp->flags |= ENTRY_IS_DELETED;
-
-						free(path);
 					}
 					else
 						fcnt++;
@@ -255,20 +263,19 @@ int delete_db_tree(mtp_ctx * ctx, fs_entry * entry, int depth)
 			}
 			else
 			{
-				// File
-				path = build_full_path(ctx->fs_db, mtp_get_storage_root(ctx, entry_tmp->storage_id), entry_tmp);
+				// File or symbolic link
 				if (path)
 				{
 					if( remove(path) )
 						fcnt++;
 					else
 						entry_tmp->flags |= ENTRY_IS_DELETED;
-
-					free(path);
 				}
 				else
 					fcnt++;
 			}
+
+			free(path);
 		}
 
 		entry_tmp = get_next_child_handle(ctx->fs_db);
@@ -288,10 +295,10 @@ int delete_tree(mtp_ctx * ctx,uint32_t handle)
 	entry = get_entry_by_handle(ctx->fs_db, handle);
 	if(entry)
 	{
-		path = build_full_path(ctx->fs_db, mtp_get_storage_root(ctx, entry->storage_id), entry);
+		path = build_object_path(ctx->fs_db, mtp_get_storage_root(ctx, entry->storage_id), entry);
 		if (path)
 		{
-			if(entry->flags & ENTRY_IS_DIR)
+			if( (entry->flags & ENTRY_IS_DIR) && !is_symlink(path) )
 			{
 				// Remove all childs in the database
 				cnt = delete_db_tree(ctx, entry, 0);

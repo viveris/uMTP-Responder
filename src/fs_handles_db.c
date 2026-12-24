@@ -738,6 +738,51 @@ char * build_full_path(fs_handles_db * db,char * root_path,fs_entry * entry)
 	return retpath;
 }
 
+// Path of the object itself : unlike build_full_path, the last component is not resolved.
+// Must be used for the operations done on the directory entry (delete, rename),
+// otherwise they would be applied to the target of the symbolic links.
+// Returns NULL for the storage root, which is not an object.
+char * build_object_path(fs_handles_db * db, char * root_path, fs_entry * entry)
+{
+	fs_entry * parent;
+	char * parent_path;
+	char * path;
+	int len;
+
+	if( !root_path || !entry || !entry->handle || !entry->name )
+		return NULL;
+
+	if( !entry->name[0] || strchr(entry->name, '/') || !strcmp(entry->name, ".") || !strcmp(entry->name, "..") )
+		return NULL;
+
+	if( entry->parent && ( entry->parent != 0xFFFFFFFF ) )
+	{
+		parent = get_entry_by_handle(db, entry->parent);
+		if( !parent )
+			return NULL;
+
+		// Resolved and checked against the storage root.
+		parent_path = build_full_path(db, root_path, parent);
+	}
+	else
+	{
+		parent_path = realpath(root_path, NULL);
+	}
+
+	if( !parent_path )
+		return NULL;
+
+	len = strlen(parent_path) + 1 + strlen(entry->name) + 1;
+
+	path = malloc(len);
+	if( path )
+		snprintf(path, len, "%s/%s", parent_path, entry->name);
+
+	free(parent_path);
+
+	return path;
+}
+
 int entry_open(fs_handles_db * db, fs_entry * entry, int flags, mode_t mode)
 {
 	char * full_path;

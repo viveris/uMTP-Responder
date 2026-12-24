@@ -114,6 +114,7 @@ int entry_read(fs_handles_db * db, fs_entry * entry, unsigned char * buffer_out,
 void entry_close(fs_handles_db * db, fs_entry * entry);
 
 char * build_full_path(fs_handles_db * db,char * root_path,fs_entry * entry);
+char * build_object_path(fs_handles_db * db,char * root_path,fs_entry * entry);
 
 int fs_remove_tree( char *folder );
 
