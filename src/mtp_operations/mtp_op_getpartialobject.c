@@ -95,6 +95,9 @@ uint32_t mtp_op_GetPartialObject(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hd
 				pthread_mutex_unlock( &ctx->inotify_mutex );
 				return MTP_RESPONSE_NO_RESPONSE;
 			}
+
+			pthread_mutex_unlock( &ctx->inotify_mutex );
+			return MTP_RESPONSE_INCOMPLETE_TRANSFER;
 		}
 
 		*size = sz;
