@@ -56,7 +56,13 @@ uint32_t mtp_op_SetObjectPropValue(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_
 
 		case MTP_CONTAINER_TYPE_DATA:
 
+			// Held during the rename too : the inotify thread must see the updated entry.
+			if( pthread_mutex_lock( &ctx->inotify_mutex ) )
+				return MTP_RESPONSE_GENERAL_ERROR;
+
 			response_code = setObjectPropValue(ctx, mtp_packet_hdr, ctx->SetObjectPropValue_Handle, ctx->SetObjectPropValue_PropCode);
+
+			pthread_mutex_unlock( &ctx->inotify_mutex );
 
 			ctx->SetObjectPropValue_Handle = 0xFFFFFFFF;
 		break;
