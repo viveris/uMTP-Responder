@@ -263,6 +263,9 @@ void deinit_fs_db(fs_handles_db * fsh)
 				}
 				free(node->entries);
 			}
+
+			// Same entries, indexed by handle.
+			free(fsh->hash_table_by_handle[i].entries);
 		}
 
 		entry_close(fsh, fsh->entry_list);
