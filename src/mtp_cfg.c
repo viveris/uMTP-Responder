@@ -74,6 +74,8 @@ enum
 	MTP_SYNC_PARTNER_STRING_CMD,
 	INTERFACE_STRING_CMD,
 
+	DEVICE_ICON_PATH_CMD,
+
 	BATTERY_CAPACITY_CMD,
 	PERCEIVED_DEVICE_TYPE_CMD,
 
@@ -564,6 +566,10 @@ static int get_str_param(mtp_ctx * context, char * line,int cmd)
 			case BATTERY_CAPACITY_CMD:
 				strncpy(context->usb_cfg.battery_capacity,tmp_txt,MAX_CFG_STRING_SIZE);
 			break;
+
+			case DEVICE_ICON_PATH_CMD:
+				strncpy(context->usb_cfg.device_icon,tmp_txt,MAX_CFG_STRING_SIZE);
+			break;
 		}
 	}
 
@@ -642,6 +648,7 @@ kw_list kwlist[] =
 	{"interface",              get_str_param,   INTERFACE_STRING_CMD},
 	{"mtp_extensions",         get_str_param,   MTP_EXTENSIONS_STRING_CMD},
 	{"mtp_sync_partner",       get_str_param,   MTP_SYNC_PARTNER_STRING_CMD},
+	{"device_icon",            get_str_param,   DEVICE_ICON_PATH_CMD},
 
 	{"battery_capacity",       get_str_param,   BATTERY_CAPACITY_CMD},
 	{"perceived_device_type",  get_hex_param,   PERCEIVED_DEVICE_TYPE_CMD},
@@ -774,6 +781,7 @@ int mtp_load_config_file(mtp_ctx * context, const char * conffile)
 	strncpy(context->usb_cfg.usb_string_version,      "Rev A",                MAX_CFG_STRING_SIZE);
 	strncpy(context->usb_cfg.usb_string_mtp_extensions, "",                   MAX_CFG_STRING_SIZE);
 	strncpy(context->usb_cfg.usb_string_interface,    "MTP",                  MAX_CFG_STRING_SIZE);
+	strncpy(context->usb_cfg.device_icon,             "",                     MAX_CFG_STRING_SIZE);
 	strncpy(context->usb_cfg.synchronization_partner, "",                     MAX_CFG_STRING_SIZE);
 
 	context->usb_cfg.usb_vendor_id       = USB_DEV_VENDOR_ID;
@@ -832,6 +840,8 @@ int mtp_load_config_file(mtp_ctx * context, const char * conffile)
 	PRINT_MSG("USB subclass ID : 0x%.2X",context->usb_cfg.usb_subclass);
 	PRINT_MSG("USB Protocol ID : 0x%.2X",context->usb_cfg.usb_protocol);
 	PRINT_MSG("USB Device version : 0x%.4X",context->usb_cfg.usb_dev_version);
+	if(context->usb_cfg.device_icon[0])
+		PRINT_MSG("USB Device icon : %s",context->usb_cfg.device_icon);
 
 	if(context->usb_cfg.usb_functionfs_mode)
 	{
