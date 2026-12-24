@@ -415,7 +415,7 @@ int set_storage_giduid(mtp_ctx * ctx,uint32_t storage_id)
 			uid = ctx->storages[i].uid;
 
 		if(ctx->storages[i].gid != -1)
-			gid = ctx->storages[i].uid;
+			gid = ctx->storages[i].gid;
 
 		return set_giduid(ctx,uid,gid);
 	}
