@@ -44,6 +44,7 @@ uint32_t mtp_op_TruncateObject(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr,
 	mtp_offset offset;
 	fs_entry * entry;
 	char * full_path;
+	int ret,err;
 
 	if(!ctx->fs_db)
 		return MTP_RESPONSE_SESSION_NOT_OPEN;
@@ -70,14 +71,29 @@ uint32_t mtp_op_TruncateObject(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr,
 		if(full_path)
 		{
 			PRINT_DEBUG("Truncate file at 0x%"SIZEHEX" Bytes",offset);
-			if( !truncate64(full_path, offset) )
+
+			ret = -1;
+			err = EACCES;
+
+			if(!set_storage_giduid(ctx, entry->storage_id))
 			{
+				ret = truncate64(full_path, offset);
+				err = errno;
+			}
+
+			restore_giduid(ctx);
+
+			if( !ret )
+			{
+				entry->size = offset;
 				response_code = MTP_RESPONSE_OK;
 			}
 			else
 			{
-				response_code = posix_to_mtp_errcode(errno);
+				response_code = posix_to_mtp_errcode(err);
 			}
+
+			free(full_path);
 		}
 	}
 	else
