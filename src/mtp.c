@@ -113,8 +113,10 @@ mtp_ctx * mtp_init_responder()
 			goto init_error;
 
 		// Start the threads once everything they use is ready.
+		if( msgqueue_handler_init( ctx ) == MSGQUEUE_ALREADY_RUNNING )
+			goto init_error;
+
 		inotify_handler_init( ctx );
-		msgqueue_handler_init( ctx );
 
 		PRINT_DEBUG("init_mtp_responder : Ok !");
 
