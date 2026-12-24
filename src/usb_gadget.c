@@ -1083,12 +1083,13 @@ usb_gadget * init_usb_mtp_gadget(mtp_ctx * ctx)
 			}
 
 			memset( &ffs_str, 0, sizeof(ffs_strings));
+			// Truncated if needed. The end of string is already set by the memset.
+			memcpy(ffs_str.string_data, ctx->usb_cfg.usb_string_interface, strnlen(ctx->usb_cfg.usb_string_interface, sizeof(ffs_str.string_data) - 1));
 			ffs_str.header.magic = htole32(FUNCTIONFS_STRINGS_MAGIC);
-			ffs_str.header.length = htole32(sizeof(struct usb_functionfs_strings_head) + sizeof(uint16_t) + strlen(ctx->usb_cfg.usb_string_interface) + 1);
+			ffs_str.header.length = htole32(sizeof(struct usb_functionfs_strings_head) + sizeof(uint16_t) + strlen(ffs_str.string_data) + 1);
 			ffs_str.header.str_count = htole32(1);
 			ffs_str.header.lang_count = htole32(1);
 			ffs_str.code = htole16(0x0409); // en-us
-			strcpy(ffs_str.string_data,ctx->usb_cfg.usb_string_interface);
 
 			PRINT_DEBUG("write string :");
 			PRINT_DEBUG_BUF(&ffs_str, sizeof(ffs_strings));
