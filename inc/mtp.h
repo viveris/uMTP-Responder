@@ -138,13 +138,18 @@ typedef struct mtp_ctx_
 
 	mtp_storage storages[MAX_STORAGE_NB];
 
+	// Set to ask the inotify and msgqueue threads to exit.
+	volatile int stop_threads;
+
 	int inotify_fd;
 	pthread_t inotify_thread;
+	volatile int inotify_thread_running;
 	pthread_mutexattr_t inotify_mutex_attr;
 	pthread_mutex_t inotify_mutex;
 
 	int msgqueue_id;
 	pthread_t msgqueue_thread;
+	volatile int msgqueue_thread_running;
 
 	int no_inotify;
 
@@ -168,6 +173,7 @@ mtp_ctx * mtp_init_responder();
 
 int  mtp_incoming_packet(mtp_ctx * ctx);
 void mtp_set_usb_handle(mtp_ctx * ctx, void * handle, uint32_t max_packet_size);
+void mtp_stop_thread(pthread_t thread, volatile int * running);
 
 int mtp_load_config_file(mtp_ctx * context, const char * conffile);
 

@@ -31,6 +31,7 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <limits.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -102,9 +103,6 @@ mtp_ctx * mtp_init_responder()
 		if( pthread_mutex_init (&ctx->inotify_mutex, &ctx->inotify_mutex_attr ) )
 			goto init_error;
 
-		inotify_handler_init( ctx );
-		msgqueue_handler_init( ctx );
-
 		// Cancel request mutex
 		if( pthread_mutexattr_init( &ctx->cancel_mutex_attr ) )
 			goto init_error;
@@ -114,6 +112,10 @@ mtp_ctx * mtp_init_responder()
 
 		if( pthread_mutex_init (&ctx->cancel_mutex, &ctx->cancel_mutex_attr ) )
 			goto init_error;
+
+		// Start the threads once everything they use is ready.
+		inotify_handler_init( ctx );
+		msgqueue_handler_init( ctx );
 
 		PRINT_DEBUG("init_mtp_responder : Ok !");
 
@@ -147,6 +149,8 @@ void mtp_deinit_responder(mtp_ctx * ctx)
 {
 	if( ctx )
 	{
+		ctx->stop_threads = 1;
+
 		msgqueue_handler_deinit( ctx );
 		inotify_handler_deinit( ctx );
 
@@ -730,6 +734,20 @@ void mtp_set_usb_handle(mtp_ctx * ctx, void * handle, uint32_t max_packet_size)
 {
 	ctx->usb_ctx = handle;
 	ctx->max_packet_size = max_packet_size;
+}
+
+// Wait the end of a thread. The caller must have set its stop condition.
+// The signal unblocks the system calls. It is repeated since it can be received
+// just before the thread enters in a blocking call.
+void mtp_stop_thread(pthread_t thread, volatile int * running)
+{
+	while( *running )
+	{
+		pthread_kill( thread, SIGUSR1 );
+		usleep(1000);
+	}
+
+	pthread_join( thread, NULL );
 }
 
 uint32_t mtp_add_storage(mtp_ctx * ctx, char * path, char * description, int uid, int gid, uint32_t flags)

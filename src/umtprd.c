@@ -54,6 +54,11 @@ mtp_ctx * mtp_context;
 
 volatile sig_atomic_t shutdown_requested = 0;
 
+// Only used to interrupt the blocking system calls.
+static void wakeup_signal_handler(int sig)
+{
+}
+
 static void shutdown_signal_handler(int sig)
 {
 	PRINT_MSG("Received shutdown signal %d, initiating graceful shutdown", sig);
@@ -77,6 +82,8 @@ void* io_thread(void* arg)
 			ctx->stop = 1;
 		}
 	}
+
+	ctx->thread_running = 0;
 
 	return NULL;
 }
@@ -234,6 +241,9 @@ int main(int argc, char *argv[])
 		sa.sa_flags = 0;
 		sigaction(SIGTERM, &sa, NULL);
 		sigaction(SIGINT, &sa, NULL);
+
+		sa.sa_handler = wakeup_signal_handler;
+		sigaction(SIGUSR1, &sa, NULL);
 
 		PRINT_DEBUG("starting main thread");
 		retcode = main_thread(conffile);

@@ -32,6 +32,7 @@
 #include <sys/inotify.h>
 #include <sys/prctl.h>
 #include <unistd.h>
+#include <errno.h>
 #include <signal.h>
 
 #include "mtp.h"
@@ -130,10 +131,10 @@ static void* inotify_thread(void* arg)
 
 	if (sigaction(SIGUSR1, &sa, NULL) < 0)
 	{
-		return (void *)-1;
+		goto exit_thread;
 	}
 
-	for (;;)
+	while ( !ctx->stop_threads )
 	{
 		memset(inotify_buffer,0,sizeof(inotify_buffer));
 
@@ -164,7 +165,7 @@ static void* inotify_thread(void* arg)
 							if ( pthread_mutex_lock( &ctx->inotify_mutex ) )
 							{
 								PRINT_ERROR( "inotify_thread - pthread_mutex_lock failure !");
-								return NULL;
+								goto exit_thread;
 							}
 
 							entry = get_entry_by_wd( ctx->fs_db, event->wd, entry );
@@ -206,7 +207,7 @@ static void* inotify_thread(void* arg)
 							if ( pthread_mutex_unlock( &ctx->inotify_mutex ) )
 							{
 								PRINT_ERROR( "inotify_thread - pthread_mutex_unlock failure !");
-								return NULL;
+								goto exit_thread;
 							}
 
 							if( send_event_flag )
@@ -228,7 +229,7 @@ static void* inotify_thread(void* arg)
 							if ( pthread_mutex_lock( &ctx->inotify_mutex ) )
 							{
 								PRINT_ERROR( "inotify_thread - pthread_mutex_lock failure !");
-								return NULL;
+								goto exit_thread;
 							}
 
 							entry = get_entry_by_wd( ctx->fs_db, event->wd, entry );
@@ -266,7 +267,7 @@ static void* inotify_thread(void* arg)
 							if ( pthread_mutex_unlock( &ctx->inotify_mutex ) )
 							{
 								PRINT_ERROR( "inotify_thread - pthread_mutex_unlock failure !");
-								return NULL;
+								goto exit_thread;
 							}
 
 							if( send_event_flag )
@@ -288,7 +289,7 @@ static void* inotify_thread(void* arg)
 							if ( pthread_mutex_lock( &ctx->inotify_mutex ) )
 							{
 								PRINT_ERROR( "inotify_thread - pthread_mutex_lock failure !");
-								return NULL;
+								goto exit_thread;
 							}
 
 							entry = get_entry_by_wd( ctx->fs_db, event->wd, entry );
@@ -324,7 +325,7 @@ static void* inotify_thread(void* arg)
 							if ( pthread_mutex_unlock( &ctx->inotify_mutex ) )
 							{
 								PRINT_ERROR( "inotify_thread - pthread_mutex_unlock failure !");
-								return NULL;
+								goto exit_thread;
 							}
 
 							if( send_event_flag )
@@ -340,12 +341,16 @@ static void* inotify_thread(void* arg)
 		}
 		else
 		{
-			if (shutdown_requested)
-				break;
+			if ( errno == EINTR )
+				continue;
+
 			PRINT_DEBUG( "inotify_thread : read error %d",length );
-			return NULL;
+			break;
 		}
 	}
+
+exit_thread:
+	ctx->inotify_thread_running = 0;
 
 	return NULL;
 }
@@ -358,7 +363,20 @@ int inotify_handler_init( mtp_ctx * ctx )
 
 		PRINT_DEBUG("init_inotify_handler : inotify_fd = %d", ctx->inotify_fd);
 
-		pthread_create(&ctx->inotify_thread, NULL, inotify_thread, ctx);
+		if( ctx->inotify_fd == -1 )
+			return 0;
+
+		ctx->inotify_thread_running = 1;
+		if( pthread_create(&ctx->inotify_thread, NULL, inotify_thread, ctx) )
+		{
+			PRINT_ERROR("init_inotify_handler : Thread creation failed !");
+
+			ctx->inotify_thread_running = 0;
+			close( ctx->inotify_fd );
+			ctx->inotify_fd = -1;
+
+			return 0;
+		}
 
 		return 1;
 	}
@@ -368,14 +386,11 @@ int inotify_handler_init( mtp_ctx * ctx )
 
 int inotify_handler_deinit( mtp_ctx * ctx )
 {
-	void * ret;
-
 	if( ctx )
 	{
 		if( ctx->inotify_fd != -1 )
 		{
-			pthread_kill( ctx->inotify_thread, SIGUSR1);
-			pthread_join( ctx->inotify_thread, &ret);
+			mtp_stop_thread( ctx->inotify_thread, &ctx->inotify_thread_running );
 			close( ctx->inotify_fd );
 			ctx->inotify_fd = -1;
 		}

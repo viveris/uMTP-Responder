@@ -394,6 +394,32 @@ init_eps_error:
 	return 1;
 }
 
+static void start_io_thread(usb_gadget * ctx)
+{
+	ctx->thread_running = 1;
+	ctx->thread_not_started = pthread_create(&ctx->thread, NULL, io_thread, ctx);
+	if( ctx->thread_not_started )
+		ctx->thread_running = 0;
+}
+
+// Stop the I/O thread. It is never cancelled, to let it release its mutexes and files.
+static void stop_io_thread(usb_gadget * ctx)
+{
+	ctx->stop = 1;
+
+	if( ctx->thread_not_started )
+		return;
+
+	// Abort the ongoing transfer.
+	mtp_context->cancel_req = 2;
+
+	mtp_stop_thread( ctx->thread, &ctx->thread_running );
+	ctx->thread_not_started = 1;
+
+	mtp_context->transferring_file_data = 0;
+	mtp_context->cancel_req = 0;
+}
+
 static void handle_setup_request(usb_gadget * ctx, struct usb_ctrlrequest* setup)
 {
 	int status;
@@ -463,7 +489,7 @@ static void handle_setup_request(usb_gadget * ctx, struct usb_ctrlrequest* setup
 					{
 						ctx->stop = 0;
 						if( ctx->thread_not_started )
-							ctx->thread_not_started = pthread_create(&ctx->thread, NULL, io_thread, ctx);
+							start_io_thread(ctx);
 					}
 					break;
 				case 0:
@@ -668,13 +694,7 @@ int handle_ep0(usb_gadget * ctx)
 					timeout.tv_sec = 1;
 					timeout.tv_usec = 0;
 
-					ctx->stop = 1;
-					if( !ctx->thread_not_started )
-					{
-						pthread_cancel(ctx->thread);
-						pthread_join(ctx->thread, NULL);
-						ctx->thread_not_started = 1;
-					}
+					stop_io_thread(ctx);
 				break;
 
 				case GADGETFS_SETUP:
@@ -816,7 +836,7 @@ int handle_ffs_ep0(usb_gadget * ctx)
 				{
 					ctx->stop = 0;
 					if( ctx->thread_not_started )
-						ctx->thread_not_started = pthread_create(&ctx->thread, NULL, io_thread, ctx);
+						start_io_thread(ctx);
 				}
 
 				break;
@@ -827,23 +847,8 @@ int handle_ffs_ep0(usb_gadget * ctx)
 				timeout.tv_usec = 0;
 
 				// Stop the main rx thread.
-				ctx->stop = 1;
-				if( !ctx->thread_not_started )
-				{
-					if(mtp_context->transferring_file_data)
-					{
-						if(!pthread_mutex_lock(&mtp_context->cancel_mutex))
-						{
-							mtp_context->cancel_req = 2;
-							pthread_kill(ctx->thread, SIGUSR1);
-							pthread_mutex_unlock(&mtp_context->cancel_mutex);
-						}
-						usleep(1000);
-					}
+				stop_io_thread(ctx);
 
-					pthread_join(ctx->thread, NULL);
-					ctx->thread_not_started = 1;
-				}
 				// But don't close the endpoints !
 				ctx->stop = 0;
 
@@ -1170,7 +1175,9 @@ void deinit_usb_mtp_gadget(usb_gadget * usbctx)
 
 	if( usbctx )
 	{
-		usbctx->stop = 1;
+		// Stop the I/O thread before closing the end points.
+		PRINT_DEBUG("Stopping USB Thread...");
+		stop_io_thread(usbctx);
 
 		i = 0;
 		while( i < EP_NB_OF_DESCRIPTORS )
@@ -1189,14 +1196,6 @@ void deinit_usb_mtp_gadget(usb_gadget * usbctx)
 			PRINT_DEBUG("Closing usb device...");
 			close(usbctx->usb_device);
 			usbctx->usb_device = - 1;
-		}
-
-		if( !usbctx->thread_not_started )
-		{
-			PRINT_DEBUG("Stopping USB Thread...");
-			pthread_cancel (usbctx->thread);
-			pthread_join(usbctx->thread, NULL);
-			usbctx->thread_not_started = 1;
 		}
 
 		if(usbctx->usb_config)

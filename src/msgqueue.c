@@ -89,7 +89,7 @@ static void* msgqueue_thread( void* arg )
 
 	if (sigaction(SIGUSR1, &sa, NULL) < 0)
 	{
-		return (void *)-1;
+		goto error;
 	}
 
 	PRINT_DEBUG("%s : Thread started", __func__);
@@ -99,8 +99,9 @@ static void* msgqueue_thread( void* arg )
 		ssize_t numreceived = mq_receive(ctx->msgqueue_id, message, MAX_MSG_SIZE + 1, NULL);
 		if (numreceived < 0)
 		{
-			if (shutdown_requested)
-				break;
+			if (errno == EINTR)
+				continue;
+
 			PRINT_ERROR("error receiving: %s", strerror(errno));
 			continue;
 		}
@@ -239,14 +240,18 @@ static void* msgqueue_thread( void* arg )
 			PRINT_DEBUG("received message of size %zd", numreceived);
 		}
 
-	} while(!shutdown_requested);
+	} while(!ctx->stop_threads);
 
 	PRINT_DEBUG("%s : Leaving thread", __func__);
+
+	ctx->msgqueue_thread_running = 0;
 
 	return NULL;
 
 error:
 	PRINT_DEBUG("%s : General Error ! Leaving thread", __func__);
+
+	ctx->msgqueue_thread_running = 0;
 
 	return NULL;
 }
@@ -301,10 +306,16 @@ int msgqueue_handler_init(mtp_ctx * ctx )
 		ctx->msgqueue_id = get_message_queue(1);
 		if(ctx->msgqueue_id != -1)
 		{
+			ctx->msgqueue_thread_running = 1;
 			ret = pthread_create(&ctx->msgqueue_thread, NULL, msgqueue_thread, ctx);
 			if(ret != 0)
 			{
 				PRINT_ERROR("%s : msgqueue_thread thread creation failed ! (error %d)", __func__, ret);
+
+				ctx->msgqueue_thread_running = 0;
+				mq_close(ctx->msgqueue_id);
+				ctx->msgqueue_id = -1;
+
 				return -1;
 			}
 			else
@@ -319,14 +330,11 @@ int msgqueue_handler_init(mtp_ctx * ctx )
 
 int msgqueue_handler_deinit( mtp_ctx * ctx )
 {
-	void * ret;
-
 	if( ctx )
 	{
 		if( ctx->msgqueue_id != -1 )
 		{
-			pthread_kill( ctx->msgqueue_thread, SIGUSR1);
-			pthread_join( ctx->msgqueue_thread, &ret);
+			mtp_stop_thread( ctx->msgqueue_thread, &ctx->msgqueue_thread_running );
 			mq_close(ctx->msgqueue_id);
 			mq_unlink(MQ_PATH);
 		}
