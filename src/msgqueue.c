@@ -65,6 +65,22 @@ static struct mq_attr qattrs = {
   0   // number of messages currently on the queue
 };
 
+// The storage name can be enclosed in double-quotes.
+static char * unquote(char * name)
+{
+	char * end;
+
+	if( name[0] == '"' )
+	{
+		name++;
+		end = strchr(name, '"');
+		if( end )
+			*end = 0;
+	}
+
+	return name;
+}
+
 static void *msgqueue_gotsig(int sig, siginfo_t *info, void *ucontext)
 {
 	return NULL;
@@ -78,6 +94,7 @@ static void* msgqueue_thread( void* arg )
 	uint32_t event;
 	int store_index;
 	int i,nb_events;
+	char * name;
 	struct sigaction sa;
 
 	prctl(PR_SET_NAME, (unsigned long) __func__);
@@ -132,7 +149,8 @@ static void* msgqueue_thread( void* arg )
 
 			if(!strncmp(message,"mount:",6))
 			{
-				store_index = mtp_get_storage_index_by_name(ctx, message + 6);
+				name = unquote(message + 6);
+				store_index = mtp_get_storage_index_by_name(ctx, name);
 
 				if(store_index >= 0)
 				{
@@ -143,13 +161,14 @@ static void* msgqueue_thread( void* arg )
 				}
 				else
 				{
-					PRINT_ERROR("%s : Store not found : %s", __func__, message + 6);
+					PRINT_ERROR("%s : Store not found : %s", __func__, name);
 				}
 			}
 
 			if(!strncmp(message,"unmount:",8))
 			{
-				store_index = mtp_get_storage_index_by_name(ctx, message + 8);
+				name = unquote(message + 8);
+				store_index = mtp_get_storage_index_by_name(ctx, name);
 				if(store_index >= 0)
 				{
 					umount_store( ctx, store_index, 1 );
@@ -158,7 +177,7 @@ static void* msgqueue_thread( void* arg )
 				}
 				else
 				{
-					PRINT_ERROR("%s : Store not found : %s", __func__, message + 8);
+					PRINT_ERROR("%s : Store not found : %s", __func__, name);
 				}
 			}
 
