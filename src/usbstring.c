@@ -328,6 +328,12 @@ int char2unicodestring(char * unicodestr, int index, int maxsize, char * str, in
 	int ofs, len, start;
 	int unicode_size;
 
+	if(index < 0 || unicodestrsize <= 0)
+		return -1;
+
+	if(unicodestrsize > 255)
+		unicodestrsize = 255;
+
 	start = index;
 	len = 0;
 	ofs = 0;
@@ -337,7 +343,7 @@ int char2unicodestring(char * unicodestr, int index, int maxsize, char * str, in
 		unicode = utf2unicode((unsigned char*)str, &ofs);
 		str = str + ofs;
 
-		if(index + 2 >= maxsize)
+		if(maxsize < 2 || index > maxsize - 2)
 			return -1;
 
 		unicodestr[index++] = unicode & 0xFF;
@@ -350,7 +356,7 @@ int char2unicodestring(char * unicodestr, int index, int maxsize, char * str, in
 
 	if( unicode_size >= 255 * 2 )
 	{
-		if(start + ((unicodestrsize*2)-2) >= maxsize)
+		if(maxsize < 255 * 2 || start > maxsize - 255 * 2)
 			return -1;
 
 		unicodestr[start + ((255*2)-2)] = 0x00;
