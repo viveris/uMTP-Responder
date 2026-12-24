@@ -54,6 +54,9 @@ uint32_t mtp_op_OpenSession(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr, in
 		return MTP_RESPONSE_SESSION_ALREADY_OPEN;
 	}
 
+	if( pthread_mutex_lock( &ctx->inotify_mutex ) )
+		return MTP_RESPONSE_GENERAL_ERROR;
+
 	ctx->session_id = id;
 
 	// Handles from a previous session are meaningless in this one.
@@ -62,6 +65,8 @@ uint32_t mtp_op_OpenSession(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr, in
 	ctx->fs_db = init_fs_db(ctx);
 	if( !ctx->fs_db )
 	{
+		pthread_mutex_unlock( &ctx->inotify_mutex );
+
 		PRINT_DEBUG("Open session - init fs db failure");
 		return MTP_RESPONSE_GENERAL_ERROR;
 	}
@@ -69,15 +74,12 @@ uint32_t mtp_op_OpenSession(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr, in
 	i = 0;
 	while( (i < MAX_STORAGE_NB) && ctx->storages[i].root_path)
 	{
-		if( pthread_mutex_lock( &ctx->inotify_mutex ) )
-			return MTP_RESPONSE_GENERAL_ERROR;
-
 		alloc_root_entry(ctx->fs_db, ctx->storages[i].storage_id);
-
-		pthread_mutex_unlock( &ctx->inotify_mutex );
 
 		i++;
 	}
+
+	pthread_mutex_unlock( &ctx->inotify_mutex );
 
 	PRINT_DEBUG("Open session - ID 0x%.8x",ctx->session_id);
 
