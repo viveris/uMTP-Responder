@@ -590,6 +590,12 @@ char * build_full_path(fs_handles_db * db,char * root_path,fs_entry * entry)
 		if( curentry->parent && ( curentry->parent != 0xFFFFFFFF ) )
 		{
 			curentry = get_entry_by_handle(db, curentry->parent);
+			if( !curentry )
+			{
+				// Never skip a missing parent : the path would point to another object.
+				PRINT_DEBUG("build_full_path : Parent of %s not available anymore !", entry->name);
+				return NULL;
+			}
 		}
 		else
 		{
