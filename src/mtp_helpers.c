@@ -170,7 +170,7 @@ int poke_string(void * buffer, int index, int maxsize, const char *str)
 
 	ptr = ((unsigned char *)buffer);
 
-	if( index + 1 >= maxsize )
+	if(maxsize < 1 || index > maxsize - 1)
 	{
 #ifdef DEBUG
 		PRINT_DEBUG("poke_string : buffer overrun operation attempt ! index : %d, maxise : %d",index,maxsize);
@@ -209,12 +209,17 @@ int poke_string(void * buffer, int index, int maxsize, const char *str)
 int poke_array(void * buffer, int index, int maxsize, int size, int elementsize, const unsigned char *bufferin,int prefixed)
 {
 	unsigned char *ptr;
-	int i,nbelement;
+	int i, nbelement, prefix_size;
 
 	if(index < 0)
 		return index;
 
-	if( index + (size + (prefixed*4)) >= maxsize )
+	if(size < 0 || elementsize <= 0)
+		return -1;
+
+	prefix_size = prefixed ? 4 : 0;
+
+	if(maxsize < prefix_size || size > maxsize - prefix_size || index > maxsize - prefix_size - size)
 	{
 #ifdef DEBUG
 		PRINT_DEBUG("poke_array : buffer overrun operation attempt ! prefixed : %d, index : %d, maxise : %d",prefixed,index,maxsize);
