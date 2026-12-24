@@ -53,9 +53,10 @@ uint32_t mtp_op_GetStorageIDs(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr, 
 
 	cnt = 0;
 	i = 0;
-	while( (i < MAX_STORAGE_NB) && ctx->storages[i].root_path)
+	while( i < MAX_STORAGE_NB )
 	{
-		if( !(ctx->storages[i].flags & UMTP_STORAGE_NOTMOUNTED) &&
+		if( ctx->storages[i].root_path &&
+			!(ctx->storages[i].flags & UMTP_STORAGE_NOTMOUNTED) &&
 			!(ctx->storages[i].flags & UMTP_STORAGE_LOCKED) )
 		{
 			ctx->temp_array[cnt] = ctx->storages[i].storage_id; // Storage ID
