@@ -67,7 +67,7 @@ mtp_size send_file_data( mtp_ctx * ctx, fs_entry * entry,mtp_offset offset, mtp_
 
 	buf_index = -1;
 
-	if( offset >= entry->size )
+	if( offset < 0 || offset >= entry->size )
 	{
 		actualsize = 0;
 	}
