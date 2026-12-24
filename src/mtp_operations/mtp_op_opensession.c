@@ -69,9 +69,10 @@ uint32_t mtp_op_OpenSession(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr, in
 	}
 
 	i = 0;
-	while( (i < MAX_STORAGE_NB) && ctx->storages[i].root_path)
+	while( i < MAX_STORAGE_NB )
 	{
-		alloc_root_entry(ctx->fs_db, ctx->storages[i].storage_id);
+		if( ctx->storages[i].root_path )
+			alloc_root_entry(ctx->fs_db, ctx->storages[i].storage_id);
 
 		i++;
 	}
