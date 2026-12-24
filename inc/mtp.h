@@ -145,6 +145,8 @@ typedef struct mtp_ctx_
 	pthread_t inotify_thread;
 	volatile int inotify_thread_running;
 	pthread_mutexattr_t inotify_mutex_attr;
+	// Protects fs_db (and all its entries) and the storages list, in all the threads.
+	// Must not be held when calling mtp_push_event.
 	pthread_mutex_t inotify_mutex;
 
 	int msgqueue_id;

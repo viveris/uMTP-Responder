@@ -74,8 +74,10 @@ static void* msgqueue_thread( void* arg )
 {
 	mtp_ctx * ctx;
 	char message[MAX_MSG_SIZE + 1];
-	uint32_t handle[3];
+	uint32_t handle[MAX_STORAGE_NB];
+	uint32_t event;
 	int store_index;
+	int i,nb_events;
 	struct sigaction sa;
 
 	prctl(PR_SET_NAME, (unsigned long) __func__);
@@ -112,6 +114,12 @@ static void* msgqueue_thread( void* arg )
 
 			PRINT_DEBUG("%s : New message received : %s", __func__, message);
 
+			nb_events = 0;
+			event = MTP_EVENT_STORE_REMOVED;
+
+			if( pthread_mutex_lock( &ctx->inotify_mutex ) )
+				goto error;
+
 			if (!strncmp(message,"addstorage:", 11))
 			{
 				mtp_add_storage_from_line(ctx, message + 11, 0);
@@ -128,19 +136,10 @@ static void* msgqueue_thread( void* arg )
 
 				if(store_index >= 0)
 				{
-					if( !pthread_mutex_lock( &ctx->inotify_mutex ) )
-					{
-						mount_store( ctx, store_index, 1 );
+					mount_store( ctx, store_index, 1 );
 
-						handle[0] = ctx->storages[store_index].storage_id;
-
-						mtp_push_event( ctx, MTP_EVENT_STORE_ADDED, 1, (uint32_t *)&handle );
-
-						if( pthread_mutex_unlock( &ctx->inotify_mutex ) )
-						{
-							goto error;
-						}
-					}
+					event = MTP_EVENT_STORE_ADDED;
+					handle[nb_events++] = ctx->storages[store_index].storage_id;
 				}
 				else
 				{
@@ -153,19 +152,9 @@ static void* msgqueue_thread( void* arg )
 				store_index = mtp_get_storage_index_by_name(ctx, message + 8);
 				if(store_index >= 0)
 				{
-					if( !pthread_mutex_lock( &ctx->inotify_mutex ) )
-					{
-						umount_store( ctx, store_index, 1 );
+					umount_store( ctx, store_index, 1 );
 
-						handle[0] = ctx->storages[store_index].storage_id;
-
-						mtp_push_event( ctx, MTP_EVENT_STORE_REMOVED, 1, (uint32_t *)&handle );
-
-						if( pthread_mutex_unlock( &ctx->inotify_mutex ) )
-						{
-							goto error;
-						}
-					}
+					handle[nb_events++] = ctx->storages[store_index].storage_id;
 				}
 				else
 				{
@@ -175,65 +164,47 @@ static void* msgqueue_thread( void* arg )
 
 			if(!strncmp(message,"lock",4))
 			{
-				store_index = 0;
-				while(store_index < MAX_STORAGE_NB)
+				for(store_index = 0; store_index < MAX_STORAGE_NB; store_index++)
 				{
 					if( ctx->storages[store_index].root_path &&
 						(ctx->storages[store_index].flags & UMTP_STORAGE_LOCKABLE) &&
 						!(ctx->storages[store_index].flags & UMTP_STORAGE_LOCKED)
 					)
 					{
-						if( !pthread_mutex_lock( &ctx->inotify_mutex ) )
-						{
-							umount_store( ctx, store_index, 0 );
+						umount_store( ctx, store_index, 0 );
 
-							ctx->storages[store_index].flags |= UMTP_STORAGE_LOCKED;
+						ctx->storages[store_index].flags |= UMTP_STORAGE_LOCKED;
 
-							handle[0] = ctx->storages[store_index].storage_id;
-
-							mtp_push_event( ctx, MTP_EVENT_STORE_REMOVED, 1, (uint32_t *)&handle );
-
-							if( pthread_mutex_unlock( &ctx->inotify_mutex ) )
-							{
-								goto error;
-							}
-						}
+						handle[nb_events++] = ctx->storages[store_index].storage_id;
 					}
-
-					store_index++;
 				}
 			}
 
 			if(!strncmp(message,"unlock",6))
 			{
-				store_index = 0;
-				while(store_index < MAX_STORAGE_NB)
+				event = MTP_EVENT_STORE_ADDED;
+
+				for(store_index = 0; store_index < MAX_STORAGE_NB; store_index++)
 				{
 					if( ctx->storages[store_index].root_path &&
 						(ctx->storages[store_index].flags & UMTP_STORAGE_LOCKABLE) &&
 						(ctx->storages[store_index].flags & UMTP_STORAGE_LOCKED)
 					)
 					{
-						if( !pthread_mutex_lock( &ctx->inotify_mutex ) )
-						{
-							mount_store( ctx, store_index, 0 );
+						mount_store( ctx, store_index, 0 );
 
-							ctx->storages[store_index].flags &= ~UMTP_STORAGE_LOCKED;
+						ctx->storages[store_index].flags &= ~UMTP_STORAGE_LOCKED;
 
-							handle[0] = ctx->storages[store_index].storage_id;
-
-							mtp_push_event( ctx, MTP_EVENT_STORE_ADDED, 1, (uint32_t *)&handle );
-
-							if( pthread_mutex_unlock( &ctx->inotify_mutex ) )
-							{
-								goto error;
-							}
-						}
+						handle[nb_events++] = ctx->storages[store_index].storage_id;
 					}
-
-					store_index++;
 				}
 			}
+
+			pthread_mutex_unlock( &ctx->inotify_mutex );
+
+			// All the storages are updated : the events can now be sent, without holding the mutex.
+			for( i = 0; i < nb_events; i++ )
+				mtp_push_event( ctx, event, 1, &handle[i] );
 		}
 		else
 		{
