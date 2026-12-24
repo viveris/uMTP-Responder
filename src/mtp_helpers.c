@@ -54,7 +54,7 @@ int poke32(void * buffer, int index, int maxsize,uint32_t data)
 	if(index < 0)
 		return index;
 
-	if(index + 4 >= maxsize)
+	if(maxsize < 4 || index > maxsize - 4)
 	{
 #ifdef DEBUG
 		PRINT_DEBUG("poke32 : buffer overrun operation attempt ! index : %d, maxise : %d",index,maxsize);
