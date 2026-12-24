@@ -207,6 +207,7 @@ int unicode2charstring(char * str, uint16_t * unicodestr, int maxstrsize)
 {
 	int i,j,ret;
 	int chunksize;
+	uint32_t unicode,low;
 	char tmpstr[8];
 	unsigned char * byte_access;
 
@@ -217,8 +218,23 @@ int unicode2charstring(char * str, uint16_t * unicodestr, int maxstrsize)
 	i = 0;
 	while( byte_access[0] || byte_access[1] )
 	{
-		chunksize = utf8_encode( (char*)&tmpstr, ( ((uint16_t)byte_access[1]) << 8 ) | byte_access[0] );
+		unicode = ( ((uint32_t)byte_access[1]) << 8 ) | byte_access[0];
 		byte_access += 2;
+
+		if( unicode >= 0xD800 && unicode <= 0xDFFF )
+		{
+			// UTF-16 surrogate pair ?
+			low = ( ((uint32_t)byte_access[1]) << 8 ) | byte_access[0];
+			if( unicode <= 0xDBFF && low >= 0xDC00 && low <= 0xDFFF )
+			{
+				unicode = 0x10000 + ( (unicode - 0xD800) << 10 ) + (low - 0xDC00);
+				byte_access += 2;
+			}
+			else
+				unicode = '?'; // Isolated surrogate
+		}
+
+		chunksize = utf8_encode( (char*)&tmpstr, unicode );
 
 		if(!chunksize)
 		{   // Error -> default character
@@ -249,84 +265,61 @@ int unicode2charstring(char * str, uint16_t * unicodestr, int maxstrsize)
 	return ret;
 }
 
-static int utf8_size(char c)
+// Decode an UTF-8 character. ofs is set to its size, or to 0 if it is not valid.
+static uint32_t utf2unicode(const unsigned char* pInput, int * ofs)
 {
-	int count = 0;
-
-	while (c & 0x80)
-	{
-		c = c << 1;
-		count++;
-	}
-
-	if(!count)
-		count = 1;
-
-	return count;
-}
-
-uint16_t utf2unicode(const unsigned char* pInput, int * ofs)
-{
-	uint8_t b1, b2, b3;
-	int utfsize;
-	uint16_t unicode_out;
+	uint32_t unicode;
+	int i,size;
 
 	*ofs = 0;
 
-	utfsize = utf8_size(*pInput);
-
-	switch ( utfsize )
+	if( pInput[0] < 0x80 )
 	{
-		case 1:
-			unicode_out = *pInput;
-			*ofs = 1;
-			return unicode_out;
-		break;
+		*ofs = 1;
+		return pInput[0];
+	}
+	else if( (pInput[0] & 0xE0) == 0xC0 )
+	{
+		size = 2;
+		unicode = pInput[0] & 0x1F;
+	}
+	else if( (pInput[0] & 0xF0) == 0xE0 )
+	{
+		size = 3;
+		unicode = pInput[0] & 0x0F;
+	}
+	else if( (pInput[0] & 0xF8) == 0xF0 )
+	{
+		size = 4;
+		unicode = pInput[0] & 0x07;
+	}
+	else
+		return 0x0000;
 
-		case 2:
-			b1 = *pInput++;
-			b2 = *pInput++;
-
-			if ( (b2 & 0xC0) != 0x80 )
-				return 0x0000;
-
-			unicode_out =  ( ( (b1 & 0x1F) << 6 ) | (b2 & 0x3F) ) & 0xFF;
-			unicode_out |= (uint16_t)((b1 & 0x1F) >> 2) << 8;
-			*ofs = 2;
-			return unicode_out;
-		break;
-
-		case 3:
-			b1 = *pInput++;
-			b2 = *pInput++;
-			b3 = *pInput++;
-
-			if ( ((b2 & 0xC0) != 0x80) || ((b3 & 0xC0) != 0x80) )
-				return 0x0000;
-
-			unicode_out =    (uint16_t)( ((b2 & 0x3F) << 6) |  (b3 & 0x3F) ) & 0x00FF;
-			unicode_out |=   (uint16_t)( ((b1 &  0xF) << 4) | ((b2 & 0x3F) >> 2 ) ) << 8;
-
-			*ofs = 3;
-
-			return unicode_out;
-		break;
-
-		default:
-			*ofs = 0;
-
+	for( i = 1; i < size; i++ )
+	{
+		// Also stops on the end of the string.
+		if( (pInput[i] & 0xC0) != 0x80 )
 			return 0x0000;
-		break;
+
+		unicode = (unicode << 6) | (pInput[i] & 0x3F);
 	}
 
-	return 0x0000;
+	if( unicode > 0x10FFFF )
+		return 0x0000;
+
+	*ofs = size;
+
+	return unicode;
 }
 
+// Convert an UTF-8 string to UTF-16LE. The characters above 0xFFFF use a surrogate pair.
+// Returns the number of 16 bits words written, including the end of string, or -1 if the buffer is too small.
 int char2unicodestring(char * unicodestr, int index, int maxsize, char * str, int unicodestrsize)
 {
-	uint16_t unicode;
-	int ofs, len, start;
-	int unicode_size;
+	uint32_t unicode;
+	uint16_t words[2];
+	int i, ofs, len, nbwords;
 
 	if(index < 0 || unicodestrsize <= 0)
 		return -1;
@@ -334,36 +327,39 @@ int char2unicodestring(char * unicodestr, int index, int maxsize, char * str, in
 	if(unicodestrsize > 255)
 		unicodestrsize = 255;
 
-	start = index;
 	len = 0;
-	ofs = 0;
-	unicode_size = 0;
 	do
 	{
 		unicode = utf2unicode((unsigned char*)str, &ofs);
 		str = str + ofs;
 
-		if(maxsize < 2 || index > maxsize - 2)
+		nbwords = 1;
+		words[0] = unicode;
+		if( unicode > 0xFFFF )
+		{
+			nbwords = 2;
+			words[0] = 0xD800 | ( (unicode - 0x10000) >> 10 );
+			words[1] = 0xDC00 | ( (unicode - 0x10000) & 0x3FF );
+		}
+
+		// Keep one word for the end of string.
+		if( len + nbwords > unicodestrsize - 1 )
+		{
+			unicode = 0;
+			nbwords = 1;
+			words[0] = 0;
+		}
+
+		if(maxsize < nbwords * 2 || index > maxsize - nbwords * 2)
 			return -1;
 
-		unicodestr[index++] = unicode & 0xFF;
-		unicodestr[index++] = (unicode >> 8) & 0xFF;
-
-		unicode_size += 2;
-
-		len++;
-	} while(unicode && ofs && unicode_size < unicodestrsize*2 && unicode_size < 255 * 2 );
-
-	if( unicode_size >= 255 * 2 )
-	{
-		if(maxsize < 255 * 2 || start > maxsize - 255 * 2)
-			return -1;
-
-		unicodestr[start + ((255*2)-2)] = 0x00;
-		unicodestr[start + ((255*2)-1)] = 0x00;
-
-		len = 255;
-	}
+		for( i = 0; i < nbwords; i++ )
+		{
+			unicodestr[index++] = words[i] & 0xFF;
+			unicodestr[index++] = (words[i] >> 8) & 0xFF;
+			len++;
+		}
+	} while( unicode );
 
 	return len;
 }
