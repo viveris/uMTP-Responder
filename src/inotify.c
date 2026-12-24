@@ -46,6 +46,7 @@
 #include "logs_out.h"
 
 #define INOTIFY_RD_BUF_SIZE ( 32*1024 )
+#define MAX_PENDING_EVENTS 64
 
 static int get_file_info(mtp_ctx * ctx, const struct inotify_event *event, fs_entry * entry, filefoundinfo * fileinfo, int deleted)
 {
@@ -99,8 +100,8 @@ static void *inotify_gotsig(int sig, siginfo_t *info, void *ucontext)
 static void* inotify_thread(void* arg)
 {
 	mtp_ctx * ctx;
-	int i, length;
-	int send_event_flag;
+	int i, j, length;
+	int nb_events;
 	fs_entry * entry;
 	fs_entry * deleted_entry;
 	fs_entry * modified_entry;
@@ -108,7 +109,7 @@ static void* inotify_thread(void* arg)
 	fs_entry * old_entry;
 	filefoundinfo fileinfo;
 	char * path;
-	uint32_t handle[3];
+	uint32_t handle[MAX_PENDING_EVENTS];
 	char inotify_buffer[INOTIFY_RD_BUF_SIZE] __attribute__ ((aligned(__alignof__(struct inotify_event))));
 	const struct inotify_event *event;
 	struct sigaction sa;
@@ -150,17 +151,18 @@ static void* inotify_thread(void* arg)
 				{
 					if ( ( event->mask & IN_CREATE ) || ( event->mask & IN_MOVED_TO ) )
 					{
+						nb_events = 0;
+
+						if ( pthread_mutex_lock( &ctx->inotify_mutex ) )
+						{
+							PRINT_ERROR( "inotify_thread - pthread_mutex_lock failure !");
+							goto exit_thread;
+						}
+
+						// The same folder can be present in several storages.
 						entry = NULL;
 						do
 						{
-							send_event_flag = 0;
-
-							if ( pthread_mutex_lock( &ctx->inotify_mutex ) )
-							{
-								PRINT_ERROR( "inotify_thread - pthread_mutex_lock failure !");
-								goto exit_thread;
-							}
-
 							entry = get_entry_by_wd( ctx->fs_db, event->wd, entry );
 							if ( get_file_info( ctx, event, entry, &fileinfo, 0 ) )
 							{
@@ -172,8 +174,8 @@ static void* inotify_thread(void* arg)
 									if( new_entry )
 									{
 										// Send an "ObjectAdded" (0x4002) MTP event message with the entry handle.
-										handle[0] = new_entry->handle;
-										send_event_flag = 1;
+										if( nb_events < MAX_PENDING_EVENTS )
+											handle[nb_events++] = new_entry->handle;
 
 										PRINT_DEBUG( "inotify_thread (IN_CREATE): Entry %s created (Handle 0x%.8X)", event->name, new_entry->handle );
 									}
@@ -196,35 +198,28 @@ static void* inotify_thread(void* arg)
 							{
 								entry = entry->next;
 							}
-
-							if ( pthread_mutex_unlock( &ctx->inotify_mutex ) )
-							{
-								PRINT_ERROR( "inotify_thread - pthread_mutex_unlock failure !");
-								goto exit_thread;
-							}
-
-							if( send_event_flag )
-							{
-								mtp_push_event( ctx, MTP_EVENT_OBJECT_ADDED, 1, (uint32_t *)&handle );
-							}
-
 						}while(entry);
+
+						pthread_mutex_unlock( &ctx->inotify_mutex );
+
+						for( j = 0; j < nb_events; j++ )
+							mtp_push_event( ctx, MTP_EVENT_OBJECT_ADDED, 1, &handle[j] );
 					}
 
 					if ( event->mask & IN_MODIFY )
 					{
-						entry = NULL;
+						nb_events = 0;
 
+						if ( pthread_mutex_lock( &ctx->inotify_mutex ) )
+						{
+							PRINT_ERROR( "inotify_thread - pthread_mutex_lock failure !");
+							goto exit_thread;
+						}
+
+						// The same folder can be present in several storages.
+						entry = NULL;
 						do
 						{
-							send_event_flag = 0;
-
-							if ( pthread_mutex_lock( &ctx->inotify_mutex ) )
-							{
-								PRINT_ERROR( "inotify_thread - pthread_mutex_lock failure !");
-								goto exit_thread;
-							}
-
 							entry = get_entry_by_wd( ctx->fs_db, event->wd, entry );
 							if ( get_file_info( ctx, event, entry, &fileinfo, 1 ) )
 							{
@@ -241,8 +236,8 @@ static void* inotify_thread(void* arg)
 									}
 
 									// Send an "ObjectInfoChanged" (0x4007) MTP event message with the entry handle.
-									handle[0] = modified_entry->handle;
-									send_event_flag = 1;
+									if( nb_events < MAX_PENDING_EVENTS )
+										handle[nb_events++] = modified_entry->handle;
 
 									PRINT_DEBUG( "inotify_thread (IN_MODIFY): Entry %s modified (Handle 0x%.8X)", event->name, modified_entry->handle);
 								}
@@ -256,35 +251,28 @@ static void* inotify_thread(void* arg)
 							{
 								entry = entry->next;
 							}
-
-							if ( pthread_mutex_unlock( &ctx->inotify_mutex ) )
-							{
-								PRINT_ERROR( "inotify_thread - pthread_mutex_unlock failure !");
-								goto exit_thread;
-							}
-
-							if( send_event_flag )
-							{
-								mtp_push_event( ctx, MTP_EVENT_OBJECT_INFO_CHANGED, 1, (uint32_t *)&handle );
-							}
-
 						}while(entry);
+
+						pthread_mutex_unlock( &ctx->inotify_mutex );
+
+						for( j = 0; j < nb_events; j++ )
+							mtp_push_event( ctx, MTP_EVENT_OBJECT_INFO_CHANGED, 1, &handle[j] );
 					}
 
 					if ( ( event->mask & IN_DELETE ) || ( event->mask & IN_MOVED_FROM ) )
 					{
-						entry = NULL;
+						nb_events = 0;
 
+						if ( pthread_mutex_lock( &ctx->inotify_mutex ) )
+						{
+							PRINT_ERROR( "inotify_thread - pthread_mutex_lock failure !");
+							goto exit_thread;
+						}
+
+						// The same folder can be present in several storages.
+						entry = NULL;
 						do
 						{
-							send_event_flag = 0;
-
-							if ( pthread_mutex_lock( &ctx->inotify_mutex ) )
-							{
-								PRINT_ERROR( "inotify_thread - pthread_mutex_lock failure !");
-								goto exit_thread;
-							}
-
 							entry = get_entry_by_wd( ctx->fs_db, event->wd, entry );
 							if ( get_file_info( ctx, event, entry, &fileinfo, 1 ) )
 							{
@@ -299,8 +287,8 @@ static void* inotify_thread(void* arg)
 									}
 
 									// Send an "ObjectRemoved" (0x4003) MTP event message with the entry handle.
-									handle[0] = deleted_entry->handle;
-									send_event_flag = 1;
+									if( nb_events < MAX_PENDING_EVENTS )
+										handle[nb_events++] = deleted_entry->handle;
 
 									PRINT_DEBUG( "inotify_thread (IN_DELETE): Entry %s deleted (Handle 0x%.8X)", event->name, deleted_entry->handle);
 								}
@@ -314,18 +302,12 @@ static void* inotify_thread(void* arg)
 							{
 								entry = entry->next;
 							}
-
-							if ( pthread_mutex_unlock( &ctx->inotify_mutex ) )
-							{
-								PRINT_ERROR( "inotify_thread - pthread_mutex_unlock failure !");
-								goto exit_thread;
-							}
-
-							if( send_event_flag )
-							{
-								mtp_push_event( ctx, MTP_EVENT_OBJECT_REMOVED, 1, (uint32_t *)&handle );
-							}
 						}while(entry);
+
+						pthread_mutex_unlock( &ctx->inotify_mutex );
+
+						for( j = 0; j < nb_events; j++ )
+							mtp_push_event( ctx, MTP_EVENT_OBJECT_REMOVED, 1, &handle[j] );
 					}
 				}
 

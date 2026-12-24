@@ -137,11 +137,13 @@ static int main_thread(const char *conffile)
 
 		PRINT_MSG("uMTP Responder : Disconnected");
 
+		pthread_mutex_lock( &mtp_context->inotify_mutex );
 		if(mtp_context->fs_db)
 		{
 			deinit_fs_db(mtp_context->fs_db);
 			mtp_context->fs_db = 0;
 		}
+		pthread_mutex_unlock( &mtp_context->inotify_mutex );
 	}while(loop_continue && !shutdown_requested);
 
 	mtp_deinit_responder(mtp_context);
