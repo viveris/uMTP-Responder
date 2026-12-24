@@ -207,6 +207,7 @@ int parse_incoming_dataset(mtp_ctx * ctx,void * datain,int size,uint32_t * newha
 	fs_entry * entry;
 	int file;
 	filefoundinfo tmp_file_entry;
+	char * real_path;
 
 	ret_code = MTP_RESPONSE_GENERAL_ERROR;
 
@@ -394,9 +395,18 @@ int parse_incoming_dataset(mtp_ctx * ctx,void * datain,int size,uint32_t * newha
 
 							if(!set_storage_giduid(ctx, storage_id))
 							{
-								file = open(tmp_path,
-										O_WRONLY | O_CREAT | O_TRUNC | O_LARGEFILE,
-										S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH);
+								// The name may be an existing symbolic link : never write outside of the storage through it.
+								// (A dangling link can't be resolved and is rejected by O_NOFOLLOW)
+								real_path = realpath(tmp_path, NULL);
+
+								if( !real_path || is_path_in_storage(ctx->fs_db, mtp_get_storage_root(ctx, storage_id), real_path, storage_id) )
+								{
+									file = open(real_path ? real_path : tmp_path,
+											O_WRONLY | O_CREAT | O_TRUNC | O_LARGEFILE | O_NOFOLLOW,
+											S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH);
+								}
+
+								free(real_path);
 							}
 
 							restore_giduid(ctx);

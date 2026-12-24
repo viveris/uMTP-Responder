@@ -546,13 +546,31 @@ fs_entry * get_entry_by_handle_and_storageid(fs_handles_db * db, uint32_t handle
 	return NULL;
 }
 
-static int external_symlinks_allowed(fs_handles_db * db, fs_entry * entry)
+static int external_symlinks_allowed(fs_handles_db * db, uint32_t storage_id)
 {
 	uint32_t flags;
 
-	flags = mtp_get_storage_flags(db->mtp_ctx, entry->storage_id);
+	flags = mtp_get_storage_flags(db->mtp_ctx, storage_id);
 
 	return flags != 0xFFFFFFFF && ( flags & UMTP_STORAGE_EXTERNAL_SYMLINKS );
+}
+
+// Check that a resolved path is located in the storage (or that the storage allows external symlinks).
+int is_path_in_storage(fs_handles_db * db, const char * root_path, const char * path, uint32_t storage_id)
+{
+	int root_path_len;
+
+	if( !root_path || !path )
+		return 0;
+
+	root_path_len = strlen(root_path);
+
+	// The prefix must end on a path component: "/data" does not contain "/data2".
+	if( root_path_len && !strncmp(root_path, path, root_path_len) &&
+		( root_path[root_path_len - 1] == '/' || path[root_path_len] == '/' || path[root_path_len] == '\0' ) )
+		return 1;
+
+	return external_symlinks_allowed(db, storage_id);
 }
 
 char * build_full_path(fs_handles_db * db,char * root_path,fs_entry * entry)
@@ -708,10 +726,7 @@ char * build_full_path(fs_handles_db * db,char * root_path,fs_entry * entry)
 			return NULL;
 		}
 
-		// The prefix must end on a path component: "/data" does not contain "/data2".
-		if( ( strncmp(root_path, retpath, root_path_len ) ||
-			( root_path[root_path_len - 1] != '/' && retpath[root_path_len] != '/' && retpath[root_path_len] != '\0' ) ) &&
-			!external_symlinks_allowed(db, entry) )
+		if( !is_path_in_storage(db, root_path, retpath, entry->storage_id) )
 		{
 			// Different Storage root path ! System path traversal attempt ?
 			PRINT_ERROR("build_full_path : Storage root folder mismatch !");
@@ -744,7 +759,8 @@ int entry_open(fs_handles_db * db, fs_entry * entry, int flags, mode_t mode)
 	{
 		if(!set_storage_giduid(db->mtp_ctx, entry->storage_id))
 		{
-			entry->file_descriptor = open(full_path, flags, mode);
+			// full_path is already resolved : a remaining link is a dangling or a just swapped one.
+			entry->file_descriptor = open(full_path, flags | O_NOFOLLOW, mode);
 		}
 
 		restore_giduid(db->mtp_ctx);
