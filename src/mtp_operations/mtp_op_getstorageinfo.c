@@ -42,13 +42,24 @@ uint32_t mtp_op_GetStorageInfo(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr,
 {
 	int ofs,tmp_ofs;
 	uint32_t storageid;
+	uint32_t response_code;
 
 	if(!ctx->fs_db)
 		return MTP_RESPONSE_SESSION_NOT_OPEN;
 
+	if( pthread_mutex_lock( &ctx->inotify_mutex ) )
+		return MTP_RESPONSE_GENERAL_ERROR;
+
 	storageid = peek(mtp_packet_hdr, sizeof(MTP_PACKET_HEADER) + 0, 4); // Get param 1 - Storage ID
 	if( mtp_get_storage_root(ctx,storageid) )
 	{
+		if( check_storage_access( ctx, storageid, 0, &response_code) )
+		{
+			pthread_mutex_unlock( &ctx->inotify_mutex );
+
+			return response_code;
+		}
+
 		ofs = build_response(ctx, mtp_packet_hdr->tx_id, MTP_CONTAINER_TYPE_DATA, mtp_packet_hdr->code, ctx->wrbuffer, ctx->usb_wr_buffer_max_size, 0,0);
 		if(ofs < 0)
 			goto error;
@@ -71,14 +82,20 @@ uint32_t mtp_op_GetStorageInfo(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr,
 
 		*size = ofs;
 
+		pthread_mutex_unlock( &ctx->inotify_mutex );
+
 		return MTP_RESPONSE_OK;
 	}
 	else
 	{
+		pthread_mutex_unlock( &ctx->inotify_mutex );
+
 		return MTP_RESPONSE_INVALID_STORAGE_ID;
 	}
 
 error:
+	pthread_mutex_unlock( &ctx->inotify_mutex );
+
 	return MTP_RESPONSE_GENERAL_ERROR;
 }
 

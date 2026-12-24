@@ -49,6 +49,7 @@ uint32_t mtp_op_GetObjectHandles(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hd
 	char * full_path;
 	char * tmp_str;
 	int sz,ret;
+	uint32_t response_code;
 
 	if(!ctx->fs_db)
 		return MTP_RESPONSE_SESSION_NOT_OPEN;
@@ -75,6 +76,13 @@ uint32_t mtp_op_GetObjectHandles(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hd
 		return MTP_RESPONSE_INVALID_STORAGE_ID;
 	}
 
+	if( check_storage_access( ctx, storageid, 0, &response_code) )
+	{
+		pthread_mutex_unlock( &ctx->inotify_mutex );
+
+		return response_code;
+	}
+
 	tmp_str = NULL;
 	full_path = NULL;
 	entry = NULL;
@@ -84,6 +92,14 @@ uint32_t mtp_op_GetObjectHandles(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hd
 		entry = get_entry_by_handle(ctx->fs_db, parent_handle);
 		if(entry)
 		{
+			// The storage access rights and uid/gid must be the ones of the parent.
+			if( entry->storage_id != storageid )
+			{
+				pthread_mutex_unlock( &ctx->inotify_mutex );
+
+				return MTP_RESPONSE_INVALID_PARENT_OBJECT;
+			}
+
 			tmp_str = build_full_path(ctx->fs_db, mtp_get_storage_root(ctx, entry->storage_id), entry);
 			full_path = tmp_str;
 		}

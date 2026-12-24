@@ -54,6 +54,12 @@ uint32_t mtp_op_GetObjectReferences(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet
 	entry = get_entry_by_handle(ctx->fs_db, handle);
 	if( entry )
 	{
+		if( check_handle_access( ctx, entry, handle, 0, &response_code) )
+		{
+			pthread_mutex_unlock( &ctx->inotify_mutex );
+			return response_code;
+		}
+
 		sz = build_response(ctx, mtp_packet_hdr->tx_id, MTP_CONTAINER_TYPE_DATA, mtp_packet_hdr->code, ctx->wrbuffer, ctx->usb_wr_buffer_max_size, 0,0);
 
 		sz = poke32(ctx->wrbuffer, sz, ctx->usb_wr_buffer_max_size, 0x0000000);

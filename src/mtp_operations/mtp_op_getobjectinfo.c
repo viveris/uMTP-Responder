@@ -55,6 +55,12 @@ uint32_t mtp_op_GetObjectInfo(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr, 
 	entry = get_entry_by_handle(ctx->fs_db, handle);
 	if( entry )
 	{
+		if( check_handle_access( ctx, entry, handle, 0, &response_code) )
+		{
+			pthread_mutex_unlock( &ctx->inotify_mutex );
+			return response_code;
+		}
+
 		sz = build_response(ctx, mtp_packet_hdr->tx_id, MTP_CONTAINER_TYPE_DATA, mtp_packet_hdr->code, ctx->wrbuffer, ctx->usb_wr_buffer_max_size, 0,0);
 		if(sz<0)
 			goto error;
