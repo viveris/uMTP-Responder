@@ -675,7 +675,7 @@ int setObjectPropValue(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr, uint32_
 				if( check_handle_access( ctx, entry, 0x00000000, 1, &response_code) )
 					return response_code;
 
-				path = build_full_path(ctx->fs_db, mtp_get_storage_root(ctx, entry->storage_id), entry);
+				path = build_object_path(ctx->fs_db, mtp_get_storage_root(ctx, entry->storage_id), entry);
 				if(!path)
 					return MTP_RESPONSE_GENERAL_ERROR;
 
@@ -689,7 +689,7 @@ int setObjectPropValue(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr, uint32_
 				old_filename = entry->name;
 
 				entry->name = new_filename;
-				path2 = build_full_path(ctx->fs_db, mtp_get_storage_root(ctx, entry->storage_id), entry);
+				path2 = build_object_path(ctx->fs_db, mtp_get_storage_root(ctx, entry->storage_id), entry);
 				if(!path2)
 				{
 					entry->name = old_filename;
