@@ -206,6 +206,7 @@ int delete_db_tree(mtp_ctx * ctx, fs_entry * entry, int depth)
 {
 	int fcnt,tmp_fcnt;
 	fs_entry * entry_tmp;
+	fs_entry * next_entry;
 	char * path;
 
 	fcnt = 0;
@@ -221,7 +222,15 @@ int delete_db_tree(mtp_ctx * ctx, fs_entry * entry, int depth)
 			{
 				// enter the subdir
 				if( depth < 64 )
+				{
+					// The search state is shared : save and restore it around the recursive call.
+					next_entry = ctx->fs_db->search_entry;
+
 					tmp_fcnt = delete_db_tree( ctx, entry_tmp, depth + 1 );
+
+					init_search_handle(ctx->fs_db, entry->handle, entry->storage_id);
+					ctx->fs_db->search_entry = next_entry;
+				}
 				else
 					tmp_fcnt = 1;
 
