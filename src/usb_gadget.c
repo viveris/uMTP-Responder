@@ -1175,9 +1175,10 @@ void deinit_usb_mtp_gadget(usb_gadget * usbctx)
 
 	if( usbctx )
 	{
-		// Stop the I/O thread before closing the end points.
+		// Stop all the users of this context before closing the end points.
 		PRINT_DEBUG("Stopping USB Thread...");
 		stop_io_thread(usbctx);
+		mtp_release_usb_handle(mtp_context);
 
 		i = 0;
 		while( i < EP_NB_OF_DESCRIPTORS )
