@@ -928,7 +928,7 @@ int objectproplist_element(mtp_ctx * ctx, void * buffer, int * ofs, int maxsize,
 			case MTP_TYPE_UINT128:
 				for(i=0;i<4;i++)
 				{
-					*ofs = poke32(buffer, *ofs, maxsize, *((uint32_t*)tmp_ptr)+i);
+					*ofs = poke32(buffer, *ofs, maxsize, *(((uint32_t*)tmp_ptr)+i));
 				}
 			break;
 			default:
