@@ -367,7 +367,8 @@ int mount_store(mtp_ctx * ctx, int store_index, int update_flag)
 	{
 		if( ctx->storages[store_index].root_path )
 		{
-			if( ctx->storages[store_index].flags & UMTP_STORAGE_NOTMOUNTED )
+			// umount_store (unmount or lock) drops all the storage entries, including its root.
+			if( ctx->fs_db && !get_entry_by_handle_and_storageid(ctx->fs_db, 0x00000000, ctx->storages[store_index].storage_id) )
 			{
 				alloc_root_entry(ctx->fs_db, ctx->storages[store_index].storage_id);
 			}
