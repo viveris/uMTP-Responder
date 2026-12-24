@@ -90,6 +90,7 @@ mtp_ctx * mtp_init_responder()
 
 		ctx->cancel_req = 0;
 
+		ctx->SendObjInfoHandle = 0xFFFFFFFF;
 		ctx->SetObjectPropValue_Handle = 0xFFFFFFFF;
 
 		if( pthread_mutexattr_init( &ctx->inotify_mutex_attr ) )
@@ -268,11 +269,15 @@ int parse_incoming_dataset(mtp_ctx * ctx,void * datain,int size,uint32_t * newha
 
 				PRINT_DEBUG("MTP_OPERATION_SEND_OBJECT_INFO : 0x%x objectformat Size %d, Parent 0x%.8x, type: %x, strlen %d str:%s",objectformat,objectsize,parent_handle,type,string_len,tmp_str);
 
+				ret_code = MTP_RESPONSE_INVALID_PARENT_OBJECT;
+
 				entry = get_entry_by_handle_and_storageid(ctx->fs_db, parent_handle,storage_id);
 				if(entry)
 				{
 					if(entry->flags & ENTRY_IS_DIR)
 					{
+						ret_code = MTP_RESPONSE_GENERAL_ERROR;
+
 						tmp_path = NULL;
 						tmp_path_len = 0;
 
@@ -322,11 +327,10 @@ int parse_incoming_dataset(mtp_ctx * ctx,void * datain,int size,uint32_t * newha
 							if(entry)
 							{
 								*newhandle = entry->handle;
+								ret_code = MTP_RESPONSE_OK;
 							}
 
 							free(tmp_path);
-
-							ret_code = MTP_RESPONSE_OK;
 						}
 
 						if(parent_folder)
@@ -363,11 +367,15 @@ int parse_incoming_dataset(mtp_ctx * ctx,void * datain,int size,uint32_t * newha
 
 				PRINT_DEBUG("MTP_OPERATION_SEND_OBJECT_INFO : 0x%x objectformat Size %d, Parent 0x%.8x, type: %x, strlen %d str:%s",objectformat,objectsize,parent_handle,type,string_len,tmp_str);
 
+				ret_code = MTP_RESPONSE_INVALID_PARENT_OBJECT;
+
 				entry = get_entry_by_handle_and_storageid(ctx->fs_db, parent_handle,storage_id);
 				if(entry)
 				{
 					if(entry->flags & ENTRY_IS_DIR)
 					{
+						ret_code = MTP_RESPONSE_GENERAL_ERROR;
+
 						parent_folder = build_full_path(ctx->fs_db, mtp_get_storage_root(ctx, entry->storage_id), entry);
 
 						tmp_path = NULL;
@@ -427,6 +435,7 @@ int parse_incoming_dataset(mtp_ctx * ctx,void * datain,int size,uint32_t * newha
 							ctx->SendObjInfoSize = objectsize;
 							ctx->SendObjInfoOffset = 0;
 							*newhandle = entry->handle;
+							ret_code = MTP_RESPONSE_OK;
 						}
 						else
 						{
@@ -437,8 +446,6 @@ int parse_incoming_dataset(mtp_ctx * ctx,void * datain,int size,uint32_t * newha
 
 						if( parent_folder )
 							free(parent_folder);
-
-						ret_code = MTP_RESPONSE_OK;
 					}
 				}
 			}
@@ -449,7 +456,7 @@ int parse_incoming_dataset(mtp_ctx * ctx,void * datain,int size,uint32_t * newha
 		break;
 	}
 
-	return MTP_RESPONSE_OK;
+	return ret_code;
 }
 
 int check_and_send_USB_ZLP(mtp_ctx * ctx , int size)

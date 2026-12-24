@@ -56,6 +56,9 @@ uint32_t mtp_op_OpenSession(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr, in
 
 	ctx->session_id = id;
 
+	// Handles from a previous session are meaningless in this one.
+	ctx->SendObjInfoHandle = 0xFFFFFFFF;
+
 	ctx->fs_db = init_fs_db(ctx);
 	if( !ctx->fs_db )
 	{
