@@ -65,7 +65,7 @@ uint32_t mtp_op_GetObject(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr, int 
 		if(sz<0)
 			goto error;
 
-		actualsize = send_file_data( ctx, entry, 0, entry->size );
+		actualsize = send_file_data( ctx, entry, 0, INT64_MAX );
 		if( actualsize >= 0)
 		{
 			*size = sz;
