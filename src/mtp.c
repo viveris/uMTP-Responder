@@ -53,6 +53,7 @@
 
 #include "inotify.h"
 #include "msgqueue.h"
+#include "mtp_ops_helpers.h"
 
 #include "logs_out.h"
 
@@ -775,6 +776,10 @@ uint32_t mtp_add_storage(mtp_ctx * ctx, char * path, char * description, int uid
 						ctx->storages[i].description,
 						ctx->storages[i].flags);
 
+				// Make it usable in the current session, if any.
+				if( ctx->fs_db )
+					alloc_root_entry( ctx->fs_db, ctx->storages[i].storage_id );
+
 				return ctx->storages[i].storage_id;
 			}
 			else
@@ -807,6 +812,9 @@ int mtp_remove_storage(mtp_ctx * ctx, char * name)
 
 	if (index < 0)
 		return index;
+
+	// Drop its handles : the storage id can be reused by another storage.
+	umount_store( ctx, index, 0 );
 
 	free(ctx->storages[index].root_path);
 	free(ctx->storages[index].description);
