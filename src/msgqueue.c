@@ -37,6 +37,7 @@
 #include <sys/types.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <sys/file.h>
 #include <limits.h>
 #include <stdio.h>
 #include <errno.h>
@@ -47,6 +48,7 @@
 #include "mtp_constant.h"
 #include "mtp_datasets.h"
 #include "mtp_ops_helpers.h"
+#include "msgqueue.h"
 
 #include "usb_gadget_fct.h"
 #include "fs_handles_db.h"
@@ -289,13 +291,29 @@ int send_message_queue(char * message )
 
 int msgqueue_handler_init(mtp_ctx * ctx )
 {
-	int ret;
+	int ret,retry;
 
 	if( ctx )
 	{
 		ctx->msgqueue_id = get_message_queue(1);
 		if(ctx->msgqueue_id != -1)
 		{
+			// Held until the end of the process : tells that a daemon is running (see check_running).
+			// Retry, since check_running takes it for a short time.
+			retry = 20;
+			while( (ret = flock(ctx->msgqueue_id, LOCK_EX | LOCK_NB)) && errno == EWOULDBLOCK && retry-- )
+				usleep(10000);
+
+			if( ret && errno == EWOULDBLOCK )
+			{
+				PRINT_ERROR("%s : Another instance is already running !", __func__);
+
+				mq_close(ctx->msgqueue_id);
+				ctx->msgqueue_id = -1;
+
+				return MSGQUEUE_ALREADY_RUNNING;
+			}
+
 			ctx->msgqueue_thread_running = 1;
 			ret = pthread_create(&ctx->msgqueue_thread, NULL, msgqueue_thread, ctx);
 			if(ret != 0)

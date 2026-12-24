@@ -1,5 +1,7 @@
 #include <mqueue.h>
 
+#define MSGQUEUE_ALREADY_RUNNING -3
+
 int msgqueue_handler_init( mtp_ctx * ctx );
 int msgqueue_handler_deinit( mtp_ctx * ctx );
 

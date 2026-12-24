@@ -174,7 +174,8 @@ int check_running()
 		return 1;
 	}
 
-	// Lock acquired: not running.
+	// Lock acquired: not running. Release it for the daemon.
+	mq_close(fd);
 	return 0;
 }
 
