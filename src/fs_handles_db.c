@@ -327,6 +327,7 @@ fs_entry * alloc_entry(fs_handles_db * db, filefoundinfo *fileinfo, uint32_t par
 
 	entry->size = fileinfo->size;
 
+	entry->file_descriptor = -1;
 	entry->watch_descriptor = -1;
 
 	if (fileinfo->isdirectory)
@@ -373,6 +374,7 @@ fs_entry * alloc_root_entry(fs_handles_db * db, uint32_t storage_id)
 	}
 
 	entry->size = 1;
+	entry->file_descriptor = -1;
 	entry->watch_descriptor = -1;
 	entry->flags = ENTRY_IS_DIR;
 
@@ -736,7 +738,7 @@ int entry_open(fs_handles_db * db, fs_entry * entry, int flags, mode_t mode)
 {
 	char * full_path;
 
-	if (entry->file_descriptor > 0)
+	if (entry->file_descriptor != -1)
 		return entry->file_descriptor;
 
 	full_path = build_full_path(db,mtp_get_storage_root(db->mtp_ctx, entry->storage_id), entry);
