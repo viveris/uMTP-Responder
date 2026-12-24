@@ -172,13 +172,14 @@ typedef struct _usb_gadget
 
 	char * ep_path[3];
 
-	int stop;
+	volatile int stop;
 
 	struct usb_string stringtab[MAX_USB_STRING];
 
 	int wait_connection;
 	pthread_t thread;
 	int thread_not_started;
+	volatile int thread_running;
 
 }usb_gadget;
 
