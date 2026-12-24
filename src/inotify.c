@@ -67,7 +67,14 @@ static int get_file_info(mtp_ctx * ctx, const struct inotify_event *event, fs_en
 
 				if( !deleted )
 				{
-					fs_entry_stat( tmp_path, fileinfo );
+					if( !fs_entry_stat( tmp_path, fileinfo ) )
+					{
+						// Already removed or dangling symlink : no valid name/type available.
+						free( tmp_path );
+						free( path );
+
+						return 0;
+					}
 				}
 				else
 				{
