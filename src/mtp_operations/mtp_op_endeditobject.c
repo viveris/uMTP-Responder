@@ -1,6 +1,6 @@
 /*
  * uMTP Responder
- * Copyright (c) 2018 - 2024 Viveris Technologies
+ * Copyright (c) 2018 - 2026 Viveris Technologies
  *
  * uMTP Responder is free software; you can redistribute it and/or
  * modify it under the terms of the GNU General Public
@@ -51,6 +51,8 @@ uint32_t mtp_op_EndEditObject(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr, 
 	handle = peek(mtp_packet_hdr, sizeof(MTP_PACKET_HEADER), 4);
 
 	check_handle_access( ctx, NULL, handle, 1, &response_code);
+
+	entry_close(ctx->fs_db, get_entry_by_handle(ctx->fs_db, handle));
 
 	pthread_mutex_unlock( &ctx->inotify_mutex );
 

@@ -1,6 +1,6 @@
 /*
  * uMTP Responder
- * Copyright (c) 2018 - 2024 Viveris Technologies
+ * Copyright (c) 2018 - 2026 Viveris Technologies
  *
  * uMTP Responder is free software; you can redistribute it and/or
  * modify it under the terms of the GNU General Public
@@ -30,8 +30,6 @@
 
 #include "mtp.h"
 #include "mtp_constant.h"
-
-const char DevInfos_MTP_Extensions[] = "microsoft.com: 1.0; android.com: 1.0;";
 
 typedef struct _opcodestring
 {
@@ -110,8 +108,10 @@ const propertystring property_codes[]=
 {
 	{ "MTP_DEVICE_PROPERTY_SYNCHRONIZATION_PARTNER",       0xD401 },
 	{ "MTP_DEVICE_PROPERTY_DEVICE_FRIENDLY_NAME",          0xD402 },
+	{ "MTP_DEVICE_PROPERTY_DEVICE_ICON",                   0xD405 },
 	{ "MTP_DEVICE_PROPERTY_IMAGE_SIZE",                    0x5003 },
 	{ "MTP_DEVICE_PROPERTY_BATTERY_LEVEL",                 0x5001 },
+	{ "MTP_DEVICE_PROPERTY_PERCEIVED_DEVICE_TYPE",         0xD407 },
 	{ "MTP_PROPERTY_STORAGE_ID",                           0xDC01 },
 	{ "MTP_PROPERTY_OBJECT_FORMAT",                        0xDC02 },
 	{ "MTP_PROPERTY_PROTECTION_STATUS",                    0xDC03 },

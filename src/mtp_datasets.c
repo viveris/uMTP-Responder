@@ -1,6 +1,6 @@
 /*
  * uMTP Responder
- * Copyright (c) 2018 - 2024 Viveris Technologies
+ * Copyright (c) 2018 - 2026 Viveris Technologies
  *
  * uMTP Responder is free software; you can redistribute it and/or
  * modify it under the terms of the GNU General Public
@@ -59,22 +59,24 @@ int build_deviceinfo_dataset(mtp_ctx * ctx, void * buffer, int maxsize)
 	ofs = poke16(buffer, 0, maxsize, MTP_VERSION);                                                   // Standard Version
 	ofs = poke32(buffer, ofs, maxsize, 0x00000006);                                                  // MTP Vendor Extension ID
 	ofs = poke16(buffer, ofs, maxsize, MTP_VERSION);                                                 // MTP Version
-	ofs = poke_string(buffer, ofs, maxsize, DevInfos_MTP_Extensions);                                // MTP Extensions
+	ofs = poke_string(buffer, ofs, maxsize, ctx->usb_cfg.usb_string_mtp_extensions);                 // MTP Extensions
 	ofs = poke16(buffer, ofs, maxsize, 0x0000);                                                      // Functional Mode
 	ofs = poke_array(buffer, ofs, maxsize, supported_op_size, 2, (void*)&supported_op,1);            // Operations Supported
 	ofs = poke_array(buffer, ofs, maxsize, supported_event_size, 2, (void*)&supported_event,1);      // Events Supported
 
 	// Supported device properties
 	elements_cnt = 0;
-	while( dev_properties[elements_cnt].prop_code != 0xFFFF )
+	for( i = 0; dev_properties[i].prop_code != 0xFFFF ; i++ )
 	{
-		elements_cnt++;
+		if( is_device_property_supported(ctx, dev_properties[i].prop_code) )
+			elements_cnt++;
 	}
 
 	ofs = poke32(buffer, ofs, maxsize, elements_cnt);
-	for( i = 0; i < elements_cnt ; i++ )
+	for( i = 0; dev_properties[i].prop_code != 0xFFFF ; i++ )
 	{
-		ofs = poke16(buffer, ofs, maxsize, dev_properties[i].prop_code);
+		if( is_device_property_supported(ctx, dev_properties[i].prop_code) )
+			ofs = poke16(buffer, ofs, maxsize, dev_properties[i].prop_code);
 	}
 
 
@@ -162,7 +164,7 @@ int build_storageinfo_dataset(mtp_ctx * ctx,void * buffer, int maxsize,uint32_t 
 
 		ofs = poke_string(buffer, ofs, maxsize, storage_description);                            // Storage Description
 
-		sprintf(volumeident,"UMTPRD_%.8X",storageid);
+		snprintf(volumeident,sizeof(volumeident),"UMTPRD_%.8X",storageid);
 		ofs = poke_string(buffer, ofs, maxsize, volumeident);                                    // Volume Identifier
 	}
 	else
@@ -208,7 +210,11 @@ int build_objectinfo_dataset(mtp_ctx * ctx, void * buffer, int maxsize,fs_entry 
 
 	entry->size = entrystat.st_size;
 
-	ofs = poke32(buffer, ofs, maxsize, entry->size);                                             // Object Compressed Size
+	if( entry->size >= (mtp_size)(0x100000000) )
+		ofs = poke32(buffer, ofs, maxsize, 0xFFFFFFFF);                                          // Object Compressed Size
+	else
+		ofs = poke32(buffer, ofs, maxsize, entry->size);                                         // Object Compressed Size
+
 	ofs = poke16(buffer, ofs, maxsize, 0x0000);                                                  // Thumb Format (NR)
 	ofs = poke32(buffer, ofs, maxsize, 0x00000000);                                              // Thumb Compressed Size (NR)
 	ofs = poke32(buffer, ofs, maxsize, 0x00000000);                                              // Thumb Pix Width (NR)
@@ -229,7 +235,8 @@ int build_objectinfo_dataset(mtp_ctx * ctx, void * buffer, int maxsize,fs_entry 
 
 	// Date Created (NR) "YYYYMMDDThhmmss.s"
 	set_default_date(&lt);
-	t = entrystat.st_mtime;
+	if (creation_time(path, &t) < 0)
+		t = entrystat.st_mtime;
 	localtime_r(&t, &lt);
 	snprintf(timestr,sizeof(timestr),"%.4d%.2d%.2dT%.2d%.2d%.2d",1900 + lt.tm_year, lt.tm_mon + 1, lt.tm_mday, lt.tm_hour, lt.tm_min, lt.tm_sec);
 	ofs = poke_string(buffer, ofs, maxsize, timestr);

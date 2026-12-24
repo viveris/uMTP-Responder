@@ -1,6 +1,6 @@
 /*
  * uMTP Responder
- * Copyright (c) 2018 - 2024 Viveris Technologies
+ * Copyright (c) 2018 - 2026 Viveris Technologies
  *
  * uMTP Responder is free software; you can redistribute it and/or
  * modify it under the terms of the GNU General Public
@@ -30,6 +30,7 @@
 #include <pthread.h>
 #include <string.h>
 #include <sys/inotify.h>
+#include <sys/prctl.h>
 #include <unistd.h>
 #include <signal.h>
 
@@ -78,6 +79,7 @@ static int get_file_info(mtp_ctx * ctx, const struct inotify_event *event, fs_en
 				}
 
 				free( tmp_path );
+				free( path );
 
 				return 1;
 			}
@@ -88,12 +90,12 @@ static int get_file_info(mtp_ctx * ctx, const struct inotify_event *event, fs_en
 	return 0;
 }
 
-void *inotify_gotsig(int sig, siginfo_t *info, void *ucontext)
+static void *inotify_gotsig(int sig, siginfo_t *info, void *ucontext)
 {
 	return NULL;
 }
 
-void* inotify_thread(void* arg)
+static void* inotify_thread(void* arg)
 {
 	mtp_ctx * ctx;
 	int i, length;
@@ -104,10 +106,13 @@ void* inotify_thread(void* arg)
 	fs_entry * new_entry;
 	fs_entry * old_entry;
 	filefoundinfo fileinfo;
+	char * path;
 	uint32_t handle[3];
 	char inotify_buffer[INOTIFY_RD_BUF_SIZE] __attribute__ ((aligned(__alignof__(struct inotify_event))));
 	const struct inotify_event *event;
 	struct sigaction sa;
+
+	prctl(PR_SET_NAME, (unsigned long) __func__);
 
 	ctx = (mtp_ctx *)arg;
 
@@ -129,8 +134,10 @@ void* inotify_thread(void* arg)
 
 		if ( length >= 0 )
 		{
+#ifdef DEBUG
 			if(!length)
 				PRINT_DEBUG( "inotify_thread : Null sized packet ?");
+#endif
 
 			i = 0;
 			while ( i < length && i < INOTIFY_RD_BUF_SIZE )
@@ -223,6 +230,15 @@ void* inotify_thread(void* arg)
 								modified_entry = search_entry(ctx->fs_db, &fileinfo, entry->handle, entry->storage_id);
 								if( modified_entry )
 								{
+									path = build_full_path( ctx->fs_db, mtp_get_storage_root( ctx, modified_entry->storage_id ), modified_entry );
+									if( path )
+									{
+										if( fs_entry_stat( path, &fileinfo ) && !fileinfo.isdirectory )
+											modified_entry->size = fileinfo.size;
+
+										free( path );
+									}
+
 									// Send an "ObjectInfoChanged" (0x4007) MTP event message with the entry handle.
 									handle[0] = modified_entry->handle;
 									send_event_flag = 1;
@@ -317,6 +333,8 @@ void* inotify_thread(void* arg)
 		}
 		else
 		{
+			if (shutdown_requested)
+				break;
 			PRINT_DEBUG( "inotify_thread : read error %d",length );
 			return NULL;
 		}

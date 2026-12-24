@@ -1,6 +1,6 @@
 /*
  * uMTP Responder
- * Copyright (c) 2018 - 2024 Viveris Technologies
+ * Copyright (c) 2018 - 2026 Viveris Technologies
  *
  * uMTP Responder is free software; you can redistribute it and/or
  * modify it under the terms of the GNU General Public
@@ -20,7 +20,7 @@
 /**
  * @file   mtp_properties.c
  * @brief  MTP properties datasets helpers
- * @author Jean-François DEL NERO <Jean-Francois.DELNERO@viveris.fr>
+ * @author Jean-FranÃ§ois DEL NERO <Jean-Francois.DELNERO@viveris.fr>
  */
 
 #include "buildconf.h"
@@ -29,6 +29,10 @@
 #include <pthread.h>
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -41,6 +45,8 @@
 #include "mtp_properties.h"
 
 #include "fs_handles_db.h"
+#include "hash_utils.h"
+#include "mtp_sanitize.h"
 #include "usb_gadget_fct.h"
 
 #include "logs_out.h"
@@ -275,13 +281,150 @@ const profile_property properties[]=
 
 const profile_property dev_properties[]=
 {   // prop_code                                           data_type         getset    default value          group code
-	//{MTP_DEVICE_PROPERTY_SYNCHRONIZATION_PARTNER,          MTP_TYPE_UINT32,    0x00,   0x00000000           , 0x000000000 , 0x00 },
+	{MTP_DEVICE_PROPERTY_SYNCHRONIZATION_PARTNER,          MTP_TYPE_STR,       0x00,   0x00000000           , 0x000000000 , 0x00 },
 	//{MTP_DEVICE_PROPERTY_IMAGE_SIZE,                       MTP_TYPE_UINT32,    0x00,   0x00000000           , 0x000000000 , 0x00 },
-	{MTP_DEVICE_PROPERTY_BATTERY_LEVEL,                    MTP_TYPE_UINT16,    0x00,   0x00000000           , 0x000000000 , 0x00 },
+	{MTP_DEVICE_PROPERTY_BATTERY_LEVEL,                    MTP_TYPE_UINT8,     0x00,   0x00000000           , 0x000000000 , 0x01 },
 	{MTP_DEVICE_PROPERTY_DEVICE_FRIENDLY_NAME,             MTP_TYPE_STR,       0x00,   0x00000000           , 0x000000000 , 0x00 },
+	{MTP_DEVICE_PROPERTY_PERCEIVED_DEVICE_TYPE,            MTP_TYPE_UINT32,    0x00,   0x00000000           , 0x000000000 , 0x00 },
+	{MTP_DEVICE_PROPERTY_DEVICE_ICON,                      MTP_TYPE_AUINT8,    0x00,   0x00000000           , 0x000000000 , 0x00 },
 
 	{0xFFFF,                                               MTP_TYPE_UINT32,    0x00,   0x00000000           , 0x000000000 , 0x00 }
 };
+
+static int poke_icon(mtp_ctx * ctx, void * buffer, int ofs, int maxsize)
+{
+	const char *path = ctx->usb_cfg.device_icon;
+	unsigned char *data = NULL;
+	struct stat st;
+	int fd, size, avail, rd = 0;
+	ssize_t len;
+
+	if(ofs < 0)
+		return ofs;
+
+	if(!path[0])
+		return -1;
+
+	fd = open(path, O_RDONLY);
+	if(fd < 0)
+	{
+		PRINT_ERROR("poke_icon : Can't open %s !", path);
+		return -1;
+	}
+
+	if(fstat(fd, &st) < 0 || !S_ISREG(st.st_mode) || st.st_size <= 0)
+	{
+		PRINT_ERROR("poke_icon : Invalid icon file %s !", path);
+		close(fd);
+		return -1;
+	}
+
+	if(maxsize < 4 || ofs > maxsize - 4 || st.st_size > (off_t)(maxsize - 4 - ofs))
+	{
+		avail = (maxsize >= 4 && ofs <= maxsize - 4) ? (maxsize - 4 - ofs) : 0;
+		PRINT_ERROR("poke_icon : Icon %s too large (%lld > %d bytes), increase usb_max_wr_buffer_size",
+			    path, (long long)st.st_size, avail);
+		close(fd);
+		return -1;
+	}
+
+	size = (int)st.st_size;
+	data = malloc(size);
+	if(!data)
+	{
+		PRINT_ERROR("poke_icon : Allocation failed (%d bytes)", size);
+		close(fd);
+		return -1;
+	}
+
+	while(rd < size)
+	{
+		len = read(fd, data + rd, size - rd);
+		if(len < 0)
+		{
+			if(errno == EINTR)
+				continue;
+			PRINT_ERROR("poke_icon : Failed to read %s !", path);
+			free(data);
+			close(fd);
+			return -1;
+		}
+		if(!len)
+			break;
+		rd += (int)len;
+	}
+
+	close(fd);
+
+	if(rd <= 0)
+	{
+		free(data);
+		return -1;
+	}
+
+	ofs = poke_array(buffer, ofs, maxsize, rd, 1, data, 1);
+	free(data);
+
+	return ofs;
+}
+
+int is_device_property_supported(mtp_ctx * ctx, uint32_t prop_code)
+{
+	switch(prop_code)
+	{
+		case MTP_DEVICE_PROPERTY_BATTERY_LEVEL:
+			return ctx->usb_cfg.battery_capacity[0] != 0;
+		break;
+
+		case MTP_DEVICE_PROPERTY_PERCEIVED_DEVICE_TYPE:
+			return ctx->usb_cfg.perceived_device_type != 0;
+		break;
+
+		case MTP_DEVICE_PROPERTY_DEVICE_ICON:
+			if(ctx->usb_cfg.device_icon[0])
+			{
+				struct stat st;
+
+				if(stat(ctx->usb_cfg.device_icon, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0)
+					return 1;
+			}
+			return 0;
+		break;
+
+		default:
+			return 1;
+		break;
+	}
+}
+
+static uint8_t get_battery_level(mtp_ctx * ctx)
+{
+	FILE * f;
+	int level;
+
+	level = 0;
+
+	f = fopen(ctx->usb_cfg.battery_capacity, "r");
+	if( f )
+	{
+		if( fscanf(f, "%d", &level) != 1 )
+			level = 0;
+
+		fclose(f);
+	}
+	else
+	{
+		PRINT_ERROR("get_battery_level : Can't open %s", ctx->usb_cfg.battery_capacity);
+	}
+
+	if( level < 0 )
+		level = 0;
+
+	if( level > 100 )
+		level = 100;
+
+	return level;
+}
 
 int build_properties_dataset(mtp_ctx * ctx,void * buffer, int maxsize,uint32_t property_id,uint32_t format_id)
 {
@@ -369,7 +512,7 @@ int build_device_properties_dataset(mtp_ctx * ctx,void * buffer, int maxsize,uin
 		i++;
 	}
 
-	if( dev_properties[i].prop_code == property_id )
+	if( dev_properties[i].prop_code == property_id && is_device_property_supported(ctx, property_id) )
 	{
 		ofs = poke16(buffer, ofs, maxsize, dev_properties[i].prop_code);            // PropertyCode
 		ofs = poke16(buffer, ofs, maxsize, dev_properties[i].data_type);            // DataType
@@ -378,9 +521,16 @@ int build_device_properties_dataset(mtp_ctx * ctx,void * buffer, int maxsize,uin
 		switch(dev_properties[i].data_type)
 		{
 			case MTP_TYPE_STR:
+				ofs = poke08(buffer, ofs, maxsize, dev_properties[i].default_value);
+				ofs = poke08(buffer, ofs, maxsize, dev_properties[i].default_value);
+			break;
+
 			case MTP_TYPE_UINT8:
-				ofs = poke08(buffer, ofs, maxsize, dev_properties[i].default_value);
-				ofs = poke08(buffer, ofs, maxsize, dev_properties[i].default_value);
+				ofs = poke08(buffer, ofs, maxsize, dev_properties[i].default_value);   // Factory default value
+				if( property_id == MTP_DEVICE_PROPERTY_BATTERY_LEVEL )
+					ofs = poke08(buffer, ofs, maxsize, get_battery_level(ctx));      // Current value
+				else
+					ofs = poke08(buffer, ofs, maxsize, dev_properties[i].default_value);
 			break;
 
 			case MTP_TYPE_UINT16:
@@ -389,8 +539,11 @@ int build_device_properties_dataset(mtp_ctx * ctx,void * buffer, int maxsize,uin
 			break;
 
 			case MTP_TYPE_UINT32:
-				ofs = poke32(buffer, ofs, maxsize, dev_properties[i].default_value);
-				ofs = poke32(buffer, ofs, maxsize, dev_properties[i].default_value);
+				ofs = poke32(buffer, ofs, maxsize, dev_properties[i].default_value);   // Factory default value
+				if( property_id == MTP_DEVICE_PROPERTY_PERCEIVED_DEVICE_TYPE )
+					ofs = poke32(buffer, ofs, maxsize, ctx->usb_cfg.perceived_device_type); // Current value
+				else
+					ofs = poke32(buffer, ofs, maxsize, dev_properties[i].default_value);
 			break;
 
 			case MTP_TYPE_UINT64:
@@ -400,14 +553,34 @@ int build_device_properties_dataset(mtp_ctx * ctx,void * buffer, int maxsize,uin
 				ofs = poke32(buffer, ofs, maxsize, dev_properties[i].default_value >> 32);
 			break;
 
+			case MTP_TYPE_AUINT8:
+				if(property_id == MTP_DEVICE_PROPERTY_DEVICE_ICON)
+				{
+					/* Empty AUINT8 default value (0 elements) */
+					ofs = poke32(buffer, ofs, maxsize, 0);
+					ofs = poke_icon(ctx, buffer, ofs, maxsize > 0 ? maxsize - 1 : 0);
+					if(ofs < 0)
+						return ofs;
+
+					break;
+				}
+				/* fall through */
+
 			default:
 				PRINT_ERROR("build_device_properties_dataset : Unsupported data type : 0x%.4X", dev_properties[i].data_type );
 				return 0;
 			break;
 		}
 
-		ofs = poke32(buffer, ofs, maxsize, dev_properties[i].group_code);           // Group code
+		// A device property description has no group code, unlike an object property one.
 		ofs = poke08(buffer, ofs, maxsize, dev_properties[i].form_flag);            // Form flag
+
+		if( property_id == MTP_DEVICE_PROPERTY_BATTERY_LEVEL )
+		{
+			ofs = poke08(buffer, ofs, maxsize, 0);                                     // Minimum value
+			ofs = poke08(buffer, ofs, maxsize, 100);                                   // Maximum value
+			ofs = poke08(buffer, ofs, maxsize, 1);                                     // Step size
+		}
 	}
 
 	return ofs;
@@ -447,14 +620,42 @@ int build_properties_supported_dataset(mtp_ctx * ctx,void * buffer, int maxsize,
 	return ofs;
 }
 
+static char * getObjectPropFilename(MTP_PACKET_HEADER * mtp_packet_hdr)
+{
+	char * filename;
+	unsigned int stringlen;
+
+	filename = malloc(FS_HANDLE_MAX_FILENAME_SIZE + 1);
+	if( !filename )
+		return NULL;
+
+	memset(filename,0,FS_HANDLE_MAX_FILENAME_SIZE + 1);
+
+	stringlen = peek(mtp_packet_hdr, sizeof(MTP_PACKET_HEADER), 1);
+
+	if( stringlen > FS_HANDLE_MAX_FILENAME_SIZE)
+		stringlen = FS_HANDLE_MAX_FILENAME_SIZE;
+
+	unicode2charstring(filename, (uint16_t *) ((char*)(mtp_packet_hdr) + sizeof(MTP_PACKET_HEADER) + 1), FS_HANDLE_MAX_FILENAME_SIZE + 1);
+	filename[ FS_HANDLE_MAX_FILENAME_SIZE ] = 0;
+
+	if (sanitize_name(filename, FS_HANDLE_MAX_FILENAME_SIZE + 1 ) != 1 )
+	{
+		PRINT_ERROR("getObjectPropFilename : Malformed object name !");
+		free(filename);
+		return NULL;
+	}
+
+	return filename;
+}
+
 int setObjectPropValue(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr, uint32_t handle,uint32_t prop_code)
 {
 	fs_entry * entry;
 	char * path;
 	char * path2;
 	char * old_filename;
-	char tmpstr[256+1];
-	unsigned int stringlen;
+	char * new_filename;
 	uint32_t response_code;
 	int ret;
 
@@ -468,6 +669,8 @@ int setObjectPropValue(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr, uint32_
 		{
 			case MTP_PROPERTY_OBJECT_FILE_NAME:
 				entry = get_entry_by_handle(ctx->fs_db, handle);
+				if(!entry)
+					return MTP_RESPONSE_GENERAL_ERROR;
 
 				if( check_handle_access( ctx, entry, 0x00000000, 1, &response_code) )
 					return response_code;
@@ -476,43 +679,26 @@ int setObjectPropValue(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr, uint32_
 				if(!path)
 					return MTP_RESPONSE_GENERAL_ERROR;
 
-				memset(tmpstr,0,sizeof(tmpstr));
-
-				stringlen = peek(mtp_packet_hdr, sizeof(MTP_PACKET_HEADER), 1);
-
-				if( stringlen > sizeof(tmpstr))
-					stringlen = sizeof(tmpstr);
-
-				unicode2charstring(tmpstr, (uint16_t *) ((char*)(mtp_packet_hdr) + sizeof(MTP_PACKET_HEADER) + 1), sizeof(tmpstr));
-				tmpstr[ sizeof(tmpstr) - 1 ] = 0;
-
-				old_filename = entry->name;
-
-				entry->name = malloc(strlen(tmpstr)+1);
-				if( entry->name )
+				new_filename = getObjectPropFilename(mtp_packet_hdr);
+				if(!new_filename)
 				{
-					strcpy(entry->name,tmpstr);
-				}
-				else
-				{
-					entry->name = old_filename;
-					return MTP_RESPONSE_GENERAL_ERROR;
-				}
-
-				path2 = build_full_path(ctx->fs_db, mtp_get_storage_root(ctx, entry->storage_id), entry);
-				if(!path2)
-				{
-					if( old_filename )
-					{
-						if(entry->name)
-							free(entry->name);
-
-						entry->name = old_filename;
-					}
-
 					free(path);
 					return MTP_RESPONSE_GENERAL_ERROR;
 				}
+
+				old_filename = entry->name;
+
+				entry->name = new_filename;
+				path2 = build_full_path(ctx->fs_db, mtp_get_storage_root(ctx, entry->storage_id), entry);
+				if(!path2)
+				{
+					entry->name = old_filename;
+					free(path);
+					free(new_filename);
+					return MTP_RESPONSE_GENERAL_ERROR;
+				}
+
+				entry->name = old_filename;
 
 				ret = -1;
 
@@ -526,18 +712,16 @@ int setObjectPropValue(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr, uint32_
 				{
 					PRINT_ERROR("setObjectPropValue : Can't rename %s to %s", path, path2);
 
-					if( old_filename )
-					{
-						if(entry->name)
-							free(entry->name);
-
-						entry->name = old_filename;
-					}
-
 					free(path);
 					free(path2);
+					free(new_filename);
 					return MTP_RESPONSE_GENERAL_ERROR;
 				}
+
+				remove_entry(ctx->fs_db, entry);
+				entry->name = new_filename;
+				insert_entry(ctx->fs_db, entry);
+				free(old_filename);
 
 				free(path);
 				free(path2);
@@ -656,11 +840,29 @@ int build_DevicePropValue_dataset(mtp_ctx * ctx,void * buffer, int maxsize,uint3
 	switch(prop_code)
 	{
 		case MTP_DEVICE_PROPERTY_BATTERY_LEVEL:
-			ofs = poke16(buffer, ofs, maxsize, 0x8000);
+			if( !is_device_property_supported(ctx, prop_code) )
+				return 0;
+
+			ofs = poke08(buffer, ofs, maxsize, get_battery_level(ctx));
+		break;
+
+		case MTP_DEVICE_PROPERTY_PERCEIVED_DEVICE_TYPE:
+			if( !is_device_property_supported(ctx, prop_code) )
+				return 0;
+
+			ofs = poke32(buffer, ofs, maxsize, ctx->usb_cfg.perceived_device_type);
 		break;
 
 		case MTP_DEVICE_PROPERTY_DEVICE_FRIENDLY_NAME:
 			ofs = poke_string(buffer, ofs, maxsize, ctx->usb_cfg.usb_string_product);
+		break;
+
+		case MTP_DEVICE_PROPERTY_SYNCHRONIZATION_PARTNER:
+			ofs = poke_string(buffer, ofs, maxsize, ctx->usb_cfg.synchronization_partner);
+		break;
+
+		case MTP_DEVICE_PROPERTY_DEVICE_ICON:
+			ofs = poke_icon(ctx, buffer, ofs, maxsize);
 		break;
 
 		default:
@@ -805,7 +1007,8 @@ int build_objectproplist_dataset(mtp_ctx * ctx, void * buffer, int maxsize,fs_en
 
 	// Date Created (NR) "YYYYMMDDThhmmss.s"
 	set_default_date(&lt);
-	t = entrystat.st_mtime;
+	if (creation_time(path, &t) < 0)
+		t = entrystat.st_mtime;
 	localtime_r(&t, &lt);
 	snprintf(timestr,sizeof(timestr),"%.4d%.2d%.2dT%.2d%.2d%.2d",1900 + lt.tm_year, lt.tm_mon + 1, lt.tm_mday, lt.tm_hour, lt.tm_min, lt.tm_sec);
 	numberofelements += objectproplist_element(ctx, buffer, &ofs, maxsize, MTP_PROPERTY_DATE_CREATED, handle, &timestr,prop_code);

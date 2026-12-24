@@ -1,6 +1,6 @@
 /*
  * uMTP Responder
- * Copyright (c) 2018 - 2024 Viveris Technologies
+ * Copyright (c) 2018 - 2026 Viveris Technologies
  *
  * uMTP Responder is free software; you can redistribute it and/or
  * modify it under the terms of the GNU General Public
@@ -25,6 +25,10 @@
 
 #ifndef _INC_MTP_H_
 #define _INC_MTP_H_
+
+#include <signal.h>
+
+extern volatile sig_atomic_t shutdown_requested;
 
 #define MAX_STORAGE_NB 16
 #define MAX_CFG_STRING_SIZE 512
@@ -63,8 +67,16 @@ typedef struct mtp_usb_cfg_
 	char usb_string_product[MAX_CFG_STRING_SIZE + 1];
 	char usb_string_serial[MAX_CFG_STRING_SIZE + 1];
 	char usb_string_version[MAX_CFG_STRING_SIZE + 1];
+	char usb_string_mtp_extensions[MAX_CFG_STRING_SIZE + 1];
 
 	char usb_string_interface[MAX_CFG_STRING_SIZE + 1];
+
+	char device_icon[MAX_CFG_STRING_SIZE + 1];
+
+	char synchronization_partner[MAX_CFG_STRING_SIZE + 1];
+
+	char battery_capacity[MAX_CFG_STRING_SIZE + 1];
+	uint32_t perceived_device_type;
 
 	int wait_connection;
 	int loop_on_disconnect;
@@ -85,6 +97,7 @@ typedef struct mtp_storage_
 	int gid;
 }mtp_storage;
 
+#define UMTP_STORAGE_EXTERNAL_SYMLINKS 0x00000020
 #define UMTP_STORAGE_LOCKED      0x00000010
 #define UMTP_STORAGE_LOCKABLE    0x00000008
 #define UMTP_STORAGE_REMOVABLE   0x00000004
@@ -145,6 +158,10 @@ typedef struct mtp_ctx_
 
 	volatile int cancel_req;
 	volatile int transferring_file_data;
+
+	pthread_mutexattr_t cancel_mutex_attr;
+	pthread_mutex_t cancel_mutex;
+
 }mtp_ctx;
 
 mtp_ctx * mtp_init_responder();
@@ -173,6 +190,6 @@ int build_response(mtp_ctx * ctx, uint32_t tx_id, uint16_t type, uint16_t status
 int check_and_send_USB_ZLP(mtp_ctx * ctx , int size);
 int parse_incoming_dataset(mtp_ctx * ctx,void * datain,int size,uint32_t * newhandle, uint32_t parent_handle, uint32_t storage_id);
 
-#define APP_VERSION "v1.6.8"
+#define APP_VERSION "v1.10.2"
 
 #endif

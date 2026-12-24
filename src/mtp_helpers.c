@@ -1,6 +1,6 @@
 /*
  * uMTP Responder
- * Copyright (c) 2018 - 2024 Viveris Technologies
+ * Copyright (c) 2018 - 2026 Viveris Technologies
  *
  * uMTP Responder is free software; you can redistribute it and/or
  * modify it under the terms of the GNU General Public
@@ -36,6 +36,7 @@
 #include <sys/stat.h>
 #include <sys/fsuid.h>
 #include <unistd.h>
+#include <sys/syscall.h>
 #include <errno.h>
 
 #include "mtp.h"
@@ -53,7 +54,7 @@ int poke32(void * buffer, int index, int maxsize,uint32_t data)
 	if(index < 0)
 		return index;
 
-	if(index + 4 >= maxsize)
+	if(maxsize < 4 || index > maxsize - 4)
 	{
 #ifdef DEBUG
 		PRINT_DEBUG("poke32 : buffer overrun operation attempt ! index : %d, maxise : %d",index,maxsize);
@@ -80,7 +81,7 @@ int poke16(void * buffer, int index, int maxsize, uint16_t data)
 	if(index < 0)
 		return index;
 
-	if(index + 2 >= maxsize)
+	if(maxsize < 2 || index > maxsize - 2)
 	{
 #ifdef DEBUG
 		PRINT_DEBUG("poke16 : buffer overrun operation attempt ! index : %d, maxise : %d",index,maxsize);
@@ -103,7 +104,7 @@ int poke08(void * buffer, int index, int maxsize, uint8_t data)
 	if(index < 0)
 		return index;
 
-	if(index + 1 >= maxsize)
+	if(maxsize < 1 || index > maxsize - 1)
 	{
 #ifdef DEBUG
 		PRINT_DEBUG("poke08 : buffer overrun operation attempt ! index : %d, maxise : %d",index,maxsize);
@@ -112,6 +113,7 @@ int poke08(void * buffer, int index, int maxsize, uint8_t data)
 	}
 
 	*(((unsigned char *)buffer) + index) = ((uint8_t)data);
+
 	return index + 1;
 }
 
@@ -168,7 +170,7 @@ int poke_string(void * buffer, int index, int maxsize, const char *str)
 
 	ptr = ((unsigned char *)buffer);
 
-	if( index + 1 >= maxsize )
+	if(maxsize < 1 || index > maxsize - 1)
 	{
 #ifdef DEBUG
 		PRINT_DEBUG("poke_string : buffer overrun operation attempt ! index : %d, maxise : %d",index,maxsize);
@@ -207,12 +209,17 @@ int poke_string(void * buffer, int index, int maxsize, const char *str)
 int poke_array(void * buffer, int index, int maxsize, int size, int elementsize, const unsigned char *bufferin,int prefixed)
 {
 	unsigned char *ptr;
-	int i,nbelement;
+	int i, nbelement, prefix_size;
 
 	if(index < 0)
 		return index;
 
-	if( index + (size + (prefixed*4)) >= maxsize )
+	if(size < 0 || elementsize <= 0)
+		return -1;
+
+	prefix_size = prefixed ? 4 : 0;
+
+	if(maxsize < prefix_size || size > maxsize - prefix_size || index > maxsize - prefix_size - size)
 	{
 #ifdef DEBUG
 		PRINT_DEBUG("poke_array : buffer overrun operation attempt ! prefixed : %d, index : %d, maxise : %d",prefixed,index,maxsize);
@@ -414,10 +421,56 @@ int set_storage_giduid(mtp_ctx * ctx,uint32_t storage_id)
 			uid = ctx->storages[i].uid;
 
 		if(ctx->storages[i].gid != -1)
-			gid = ctx->storages[i].uid;
+			gid = ctx->storages[i].gid;
 
 		return set_giduid(ctx,uid,gid);
 	}
+
+	return -1;
+}
+
+int creation_time(const char * path, time_t *t)
+{
+#ifdef __NR_statx
+#ifndef STATX_BTIME
+#define STATX_BTIME         0x00000800U     /* Want/got stx_btime */
+#endif
+
+	/* From: musl-1.2.3/src/stat/fstatat.c */
+	struct statx {
+		uint32_t stx_mask;
+		uint32_t stx_blksize;
+		uint64_t stx_attributes;
+		uint32_t stx_nlink;
+		uint32_t stx_uid;
+		uint32_t stx_gid;
+		uint16_t stx_mode;
+		uint16_t pad1;
+		uint64_t stx_ino;
+		uint64_t stx_size;
+		uint64_t stx_blocks;
+		uint64_t stx_attributes_mask;
+		struct {
+			int64_t tv_sec;
+			uint32_t tv_nsec;
+			int32_t pad;
+		} stx_atime, stx_btime, stx_ctime, stx_mtime;
+		uint32_t stx_rdev_major;
+		uint32_t stx_rdev_minor;
+		uint32_t stx_dev_major;
+		uint32_t stx_dev_minor;
+		uint64_t spare[14];
+	} stx;
+
+	int ret = syscall(__NR_statx, AT_FDCWD, path, 0, STATX_BTIME, &stx);
+	if (ret < 0)
+		return ret;
+
+	if (stx.stx_mask & STATX_BTIME) {
+		*t = stx.stx_btime.tv_sec;
+		return 0;
+	}
+#endif
 
 	return -1;
 }

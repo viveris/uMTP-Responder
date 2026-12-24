@@ -1,6 +1,6 @@
 /*
  * uMTP Responder
- * Copyright (c) 2018 - 2024 Viveris Technologies
+ * Copyright (c) 2018 - 2026 Viveris Technologies
  *
  * uMTP Responder is free software; you can redistribute it and/or
  * modify it under the terms of the GNU General Public
@@ -116,6 +116,8 @@ int write_usb(usb_gadget * ctx, int channel, unsigned char * buffer, int size)
 			}while( ret < 0 && ( (errno == EAGAIN) || (errno == EWOULDBLOCK) ) && !mtp_context->cancel_req );
 			fcntl(ctx->ep_handles[channel], F_SETFL, fcntl(ctx->ep_handles[channel], F_GETFL) & ~O_NONBLOCK);
 #else
+			if (!is_usb_up(ctx))
+				return -1;
 
 			ret = write (ctx->ep_handles[channel], buffer, size);
 
@@ -223,7 +225,14 @@ void fill_ep_descriptor(mtp_ctx * ctx, usb_gadget * usbctx,struct usb_endpoint_d
 	if(flags & EP_BULK_MODE)
 	{
 		desc->bmAttributes = USB_ENDPOINT_XFER_BULK;
-		desc->wMaxPacketSize = flags & EP_SS_MODE ? 1024 : 512;
+
+		desc->wMaxPacketSize = 64;
+
+		if( flags & EP_HS_MODE )
+			desc->wMaxPacketSize = 512;
+
+		if( flags & EP_SS_MODE )
+			desc->wMaxPacketSize = 1024;
 	}
 	else
 	{
@@ -387,7 +396,7 @@ init_eps_error:
 
 static void handle_setup_request(usb_gadget * ctx, struct usb_ctrlrequest* setup)
 {
-	int status,cnt;
+	int status;
 	uint8_t buffer[512];
 	mtp_device_status dstatus;
 
@@ -498,43 +507,19 @@ static void handle_setup_request(usb_gadget * ctx, struct usb_ctrlrequest* setup
 		case MTP_REQ_CANCEL:
 			PRINT_DEBUG("MTP_REQ_CANCEL !");
 
-			mtp_context->cancel_req = 1;
-
-			cnt = 0;
-			while( mtp_context->cancel_req )
+			if( !pthread_mutex_lock( &mtp_context->cancel_mutex ) )
 			{
-				// Wait the end of the current transfer
-				if( cnt > 250 )
+				if(mtp_context->transferring_file_data)
 				{
-					// Timeout... Unblock pending usb read/write.
-					PRINT_DEBUG("MTP_REQ_CANCEL : Forcing read/write exit...");
+					mtp_context->cancel_req = 2;
 					pthread_kill(ctx->thread, SIGUSR1);
-					usleep(500);
-					break;
 				}
 				else
-					usleep(1000);
+					mtp_context->cancel_req = 0;
 
-				cnt++;
+				pthread_mutex_unlock( &mtp_context->cancel_mutex );
 			}
 
-			while( mtp_context->cancel_req )
-			{
-				// Still Waiting the end of the current transfer...
-				if( cnt > 2500 ) // wait 2.5s max for cancel_req from the io_thread
-				{
-					// Still blocked... Killing the link
-					PRINT_DEBUG("MTP_REQ_CANCEL : Stalled ... Killing the link...");
-					usleep(500);
-
-					ctx->stop = 1;
-					break;
-				}
-				else
-					usleep(1000);
-
-				cnt++;
-			}
 
 			PRINT_DEBUG("MTP_REQ_CANCEL done !");
 
@@ -551,10 +536,32 @@ static void handle_setup_request(usb_gadget * ctx, struct usb_ctrlrequest* setup
 		break;
 
 		case MTP_REQ_GET_DEVICE_STATUS:
-			PRINT_DEBUG("MTP_REQ_GET_DEVICE_STATUS !");
 
 			dstatus.wLength = sizeof(mtp_device_status);
-			dstatus.wCode = MTP_RESPONSE_OK;
+
+			if( mtp_context->cancel_req != 2 )
+			{
+				PRINT_DEBUG("MTP_REQ_GET_DEVICE_STATUS ! : MTP_RESPONSE_OK");
+
+				dstatus.wCode = MTP_RESPONSE_OK;
+				if(!mtp_context->transferring_file_data)
+					mtp_context->cancel_req = 0;
+
+			}
+			else
+			{
+				PRINT_DEBUG("MTP_REQ_GET_DEVICE_STATUS ! : MTP_RESPONSE_DEVICE_BUSY");
+
+				if( !pthread_mutex_lock( &mtp_context->cancel_mutex ) )
+				{
+					if ( mtp_context->cancel_req == 2 )
+						mtp_context->cancel_req = 1;
+
+					pthread_mutex_unlock( &mtp_context->cancel_mutex );
+				}
+
+				dstatus.wCode = MTP_RESPONSE_DEVICE_BUSY;
+			}
 
 			if ( write (ctx->usb_device, (void*)&dstatus, sizeof(mtp_device_status) ) < 0 )
 			{
@@ -563,6 +570,10 @@ static void handle_setup_request(usb_gadget * ctx, struct usb_ctrlrequest* setup
 			}
 
 			return;
+		break;
+
+		default:
+			PRINT_DEBUG("Unsupported setup request : bRequest = 0x%X",setup->bRequest);
 		break;
 	}
 
@@ -615,7 +626,17 @@ int handle_ep0(usb_gadget * ctx)
 		if(ctx->wait_connection && ret == 0 )
 			continue;
 
-		if( ret <= 0 )
+		if( ret < 0 )
+		{
+			if( shutdown_requested )
+			{
+				ctx->stop = 1;
+				goto end;
+			}
+			continue;
+		}
+
+		if( ret == 0 )
 			return ret;
 
 		timeout.tv_sec = 0;
@@ -671,7 +692,18 @@ int handle_ep0(usb_gadget * ctx)
 					if(mtp_context->transferring_file_data)
 					{
 						// Cancel the ongoing file transfer
-						mtp_context->cancel_req = 1;
+						if( !pthread_mutex_lock( &mtp_context->cancel_mutex ) )
+						{
+							if(mtp_context->transferring_file_data)
+							{
+								mtp_context->cancel_req = 2;
+								pthread_kill(ctx->thread, SIGUSR1);
+							}
+							else
+								mtp_context->cancel_req = 0;
+
+							pthread_mutex_unlock( &mtp_context->cancel_mutex );
+						}
 
 						cnt = 0;
 						while( mtp_context->cancel_req )
@@ -739,7 +771,17 @@ int handle_ffs_ep0(usb_gadget * ctx)
 		if(ctx->wait_connection && ret == 0 )
 			continue;
 
-		if( ret <= 0 )
+		if( ret < 0 )
+		{
+			if( shutdown_requested )
+			{
+				ctx->stop = 1;
+				goto end;
+			}
+			continue;
+		}
+
+		if( ret == 0 )
 			return ret;
 
 		timeout.tv_sec = 0;
@@ -788,6 +830,17 @@ int handle_ffs_ep0(usb_gadget * ctx)
 				ctx->stop = 1;
 				if( !ctx->thread_not_started )
 				{
+					if(mtp_context->transferring_file_data)
+					{
+						if(!pthread_mutex_lock(&mtp_context->cancel_mutex))
+						{
+							mtp_context->cancel_req = 2;
+							pthread_kill(ctx->thread, SIGUSR1);
+							pthread_mutex_unlock(&mtp_context->cancel_mutex);
+						}
+						usleep(1000);
+					}
+
 					pthread_join(ctx->thread, NULL);
 					ctx->thread_not_started = 1;
 				}
@@ -824,6 +877,9 @@ int handle_ffs_ep0(usb_gadget * ctx)
 				break;
 			case FUNCTIONFS_RESUME:
 				PRINT_DEBUG("EP0 FFS RESUME");
+				break;
+			default:
+				PRINT_DEBUG("Unsupported FunctionFS event : event.type = 0x%X",event.type);
 				break;
 			}
 		}

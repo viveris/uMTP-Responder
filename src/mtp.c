@@ -1,6 +1,6 @@
 /*
  * uMTP Responder
- * Copyright (c) 2018 - 2024 Viveris Technologies
+ * Copyright (c) 2018 - 2026 Viveris Technologies
  *
  * uMTP Responder is free software; you can redistribute it and/or
  * modify it under the terms of the GNU General Public
@@ -30,6 +30,8 @@
 #include <sys/types.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <limits.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <sys/stat.h>
@@ -46,6 +48,7 @@
 #include "usb_gadget_fct.h"
 #include "mtp_support_def.h"
 #include "fs_handles_db.h"
+#include "mtp_sanitize.h"
 
 #include "inotify.h"
 #include "msgqueue.h"
@@ -85,6 +88,8 @@ mtp_ctx * mtp_init_responder()
 		ctx->default_uid = -1;
 		ctx->default_gid = -1;
 
+		ctx->cancel_req = 0;
+
 		ctx->SetObjectPropValue_Handle = 0xFFFFFFFF;
 
 		if( pthread_mutexattr_init( &ctx->inotify_mutex_attr ) )
@@ -98,6 +103,16 @@ mtp_ctx * mtp_init_responder()
 
 		inotify_handler_init( ctx );
 		msgqueue_handler_init( ctx );
+
+		// Cancel request mutex
+		if( pthread_mutexattr_init( &ctx->cancel_mutex_attr ) )
+			goto init_error;
+
+		if( pthread_mutexattr_settype( &ctx->cancel_mutex_attr, PTHREAD_MUTEX_NORMAL ) )
+			goto init_error;
+
+		if( pthread_mutex_init (&ctx->cancel_mutex, &ctx->cancel_mutex_attr ) )
+			goto init_error;
 
 		PRINT_DEBUG("init_mtp_responder : Ok !");
 
@@ -186,6 +201,7 @@ int parse_incoming_dataset(mtp_ctx * ctx,void * datain,int size,uint32_t * newha
 	uint16_t unicode_str[256+1];
 	char * parent_folder;
 	char * tmp_path;
+	int tmp_path_len;
 	uint32_t storage_flags;
 	int i,ret_code,ret;
 	fs_entry * entry;
@@ -240,7 +256,15 @@ int parse_incoming_dataset(mtp_ctx * ctx,void * datain,int size,uint32_t * newha
 				{
 					unicode_str[i] = peek(dataset_ptr,0x35 + (i*2), 2);
 				}
+
 				unicode2charstring(tmp_str, unicode_str, sizeof(tmp_str));
+
+				if (sanitize_name(tmp_str, sizeof(tmp_str) ) != 1 )
+				{
+					PRINT_ERROR("MTP_OPERATION_SEND_OBJECT_INFO : Malformed object name !");
+					ret_code = MTP_RESPONSE_INVALID_DATASET;
+					return ret_code;
+				}
 
 				PRINT_DEBUG("MTP_OPERATION_SEND_OBJECT_INFO : 0x%x objectformat Size %d, Parent 0x%.8x, type: %x, strlen %d str:%s",objectformat,objectsize,parent_handle,type,string_len,tmp_str);
 
@@ -250,19 +274,20 @@ int parse_incoming_dataset(mtp_ctx * ctx,void * datain,int size,uint32_t * newha
 					if(entry->flags & ENTRY_IS_DIR)
 					{
 						tmp_path = NULL;
+						tmp_path_len = 0;
 
 						parent_folder = build_full_path(ctx->fs_db, mtp_get_storage_root(ctx, entry->storage_id), entry);
 
 						if(parent_folder)
 						{
 							PRINT_DEBUG("MTP_OPERATION_SEND_OBJECT_INFO : Parent folder %s",parent_folder);
-
-							tmp_path = malloc(strlen(parent_folder) + 1 + strlen(tmp_str) + 1);
+							tmp_path_len = strlen(parent_folder) + 1 + strlen(tmp_str) + 1;
+							tmp_path = malloc(tmp_path_len);
 						}
 
 						if(tmp_path)
 						{
-							sprintf(tmp_path,"%s/%s",parent_folder,tmp_str);
+							snprintf(tmp_path,tmp_path_len,"%s/%s",parent_folder,tmp_str);
 							PRINT_DEBUG("MTP_OPERATION_SEND_OBJECT_INFO : Creating %s ...",tmp_path);
 
 							ret = -1;
@@ -326,7 +351,15 @@ int parse_incoming_dataset(mtp_ctx * ctx,void * datain,int size,uint32_t * newha
 				{
 					unicode_str[i] = peek(dataset_ptr,0x35 + (i*2), 2);
 				}
+
 				unicode2charstring(tmp_str, unicode_str, sizeof(tmp_str));
+
+				if (sanitize_name(tmp_str, sizeof(tmp_str) ) != 1 )
+				{
+					PRINT_ERROR("MTP_OPERATION_SEND_OBJECT_INFO : Malformed object name !");
+					ret_code = MTP_RESPONSE_INVALID_DATASET;
+					return ret_code;
+				}
 
 				PRINT_DEBUG("MTP_OPERATION_SEND_OBJECT_INFO : 0x%x objectformat Size %d, Parent 0x%.8x, type: %x, strlen %d str:%s",objectformat,objectsize,parent_handle,type,string_len,tmp_str);
 
@@ -338,17 +371,19 @@ int parse_incoming_dataset(mtp_ctx * ctx,void * datain,int size,uint32_t * newha
 						parent_folder = build_full_path(ctx->fs_db, mtp_get_storage_root(ctx, entry->storage_id), entry);
 
 						tmp_path = NULL;
+						tmp_path_len = 0;
 						entry = NULL;
 
 						if(parent_folder)
 						{
 							PRINT_DEBUG("MTP_OPERATION_SEND_OBJECT_INFO : Parent folder %s",parent_folder);
-							tmp_path = malloc(strlen(parent_folder) + 1 + strlen(tmp_str) + 1);
+							tmp_path_len = strlen(parent_folder) + 1 + strlen(tmp_str) + 1;
+							tmp_path = malloc(tmp_path_len);
 						}
 
 						if( tmp_path )
 						{
-							sprintf(tmp_path,"%s/%s",parent_folder,tmp_str);
+							snprintf(tmp_path, tmp_path_len, "%s/%s",parent_folder,tmp_str);
 							PRINT_DEBUG("MTP_OPERATION_SEND_OBJECT_INFO : Creating %s ...",tmp_path);
 
 							tmp_file_entry.isdirectory = 0;
@@ -688,7 +723,6 @@ void mtp_set_usb_handle(mtp_ctx * ctx, void * handle, uint32_t max_packet_size)
 uint32_t mtp_add_storage(mtp_ctx * ctx, char * path, char * description, int uid, int gid, uint32_t flags)
 {
 	int i;
-	int root_path_len;
 	int description_len;
 
 	PRINT_DEBUG("mtp_add_storage : %s", path );
@@ -701,19 +735,15 @@ uint32_t mtp_add_storage(mtp_ctx * ctx, char * path, char * description, int uid
 	{
 		if( !ctx->storages[i].root_path )
 		{
-			root_path_len = strlen(path);
 			description_len = strlen(description);
 
-			ctx->storages[i].root_path = malloc(root_path_len + 1);
+			ctx->storages[i].root_path = realpath( path, NULL);
 			ctx->storages[i].description = malloc(description_len + 1);
 
 			if(ctx->storages[i].root_path && ctx->storages[i].description)
 			{
 				ctx->storages[i].uid = uid;
 				ctx->storages[i].gid = gid;
-
-				strncpy( ctx->storages[i].root_path, path, root_path_len + 1);
-				ctx->storages[i].root_path[root_path_len] = 0;
 
 				strncpy( ctx->storages[i].description, description, description_len + 1);
 				ctx->storages[i].description[description_len] = 0;
@@ -722,10 +752,10 @@ uint32_t mtp_add_storage(mtp_ctx * ctx, char * path, char * description, int uid
 
 				ctx->storages[i].storage_id = 0xFFFF0000 + (i + 1);
 				PRINT_DEBUG("mtp_add_storage : Storage %.8X mapped to %s (%s) (Flags: 0x%.8X)",
-					    ctx->storages[i].storage_id,
-					    ctx->storages[i].root_path,
-					    ctx->storages[i].description,
-					    ctx->storages[i].flags);
+						ctx->storages[i].storage_id,
+						ctx->storages[i].root_path,
+						ctx->storages[i].description,
+						ctx->storages[i].flags);
 
 				return ctx->storages[i].storage_id;
 			}
@@ -785,8 +815,8 @@ uint32_t mtp_get_storage_id_by_name(mtp_ctx * ctx, char * name)
 			if( !strcmp(ctx->storages[i].description, name ) )
 			{
 				PRINT_DEBUG("%s : %s -> %.8X",
-					    __func__,
-					    ctx->storages[i].root_path,
+						__func__,
+						ctx->storages[i].root_path,
 						ctx->storages[i].storage_id);
 
 				return ctx->storages[i].storage_id;
@@ -812,8 +842,8 @@ int mtp_get_storage_index_by_name(mtp_ctx * ctx, char * name)
 			if( !strcmp(ctx->storages[i].description, name ) )
 			{
 				PRINT_DEBUG("%s : %s -> %.8X",
-					    __func__,
-					    ctx->storages[i].root_path,
+						__func__,
+						ctx->storages[i].root_path,
 						i);
 
 				return i;
@@ -839,9 +869,9 @@ int mtp_get_storage_index_by_id(mtp_ctx * ctx, uint32_t storage_id)
 			if( ctx->storages[i].storage_id == storage_id )
 			{
 				PRINT_DEBUG("%s : %.8X -> %d",
-					    __func__,
-					    storage_id,
-					    i );
+						__func__,
+						storage_id,
+						i );
 				return i;
 			}
 		}
@@ -865,9 +895,9 @@ char * mtp_get_storage_root(mtp_ctx * ctx, uint32_t storage_id)
 			if( ctx->storages[i].storage_id == storage_id )
 			{
 				PRINT_DEBUG("%s : %.8X -> %s",
-					    __func__,
-					    storage_id,
-					    ctx->storages[i].root_path );
+						__func__,
+						storage_id,
+						ctx->storages[i].root_path );
 				return ctx->storages[i].root_path;
 			}
 		}
@@ -875,6 +905,7 @@ char * mtp_get_storage_root(mtp_ctx * ctx, uint32_t storage_id)
 	}
 
 	PRINT_DEBUG("%s : %.8X not found", __func__, storage_id );
+
 	return NULL;
 }
 
@@ -890,9 +921,9 @@ char * mtp_get_storage_description(mtp_ctx * ctx, uint32_t storage_id)
 			if( ctx->storages[i].storage_id == storage_id )
 			{
 				PRINT_DEBUG("%s : %.8X -> %s",
-					    __func__,
-					    storage_id,
-					    ctx->storages[i].description );
+						__func__,
+						storage_id,
+						ctx->storages[i].description );
 				return ctx->storages[i].description;
 			}
 		}
@@ -916,9 +947,9 @@ uint32_t mtp_get_storage_flags(mtp_ctx * ctx, uint32_t storage_id)
 			if( ctx->storages[i].storage_id == storage_id )
 			{
 				PRINT_DEBUG("%s : %.8X -> 0x%.8X",
-					    __func__,
-					    storage_id,
-					    ctx->storages[i].flags );
+						__func__,
+						storage_id,
+						ctx->storages[i].flags );
 				return ctx->storages[i].flags;
 			}
 		}

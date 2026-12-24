@@ -1,6 +1,6 @@
 /*
  * uMTP Responder
- * Copyright (c) 2018 - 2024 Viveris Technologies
+ * Copyright (c) 2018 - 2026 Viveris Technologies
  *
  * uMTP Responder is free software; you can redistribute it and/or
  * modify it under the terms of the GNU General Public
@@ -38,10 +38,12 @@
 
 #include "mtp.h"
 #include "mtp_helpers.h"
+#include "mtp_sanitize.h"
 
 #include "fs_handles_db.h"
 #include "inotify.h"
 #include "logs_out.h"
+#include "hash_utils.h"
 
 int fs_remove_tree( char *folder )
 {
@@ -191,11 +193,9 @@ int fs_find_next_file(DIR* dir, char *folder, filefoundinfo* fileinfo)
 	if(!dir)
 		return 0;
 
-	d = readdir (dir);
-
 	ret = 0;
 
-	if( d )
+	while ((d = readdir (dir)) != NULL)
 	{
 		tmpstr = malloc (strlen(folder) + strlen(d->d_name) + 4 );
 		if( tmpstr )
@@ -204,8 +204,9 @@ int fs_find_next_file(DIR* dir, char *folder, filefoundinfo* fileinfo)
 			strcat(tmpstr,"/");
 			strcat(tmpstr,d->d_name);
 
-			if( fs_entry_stat( tmpstr, fileinfo ) )
+			if( fs_entry_stat(tmpstr, fileinfo) )
 			{
+				// Valid entry
 				ret = 1;
 				free(tmpstr);
 				return ret;
@@ -245,95 +246,100 @@ fs_handles_db * init_fs_db(void * mtp_ctx)
 
 void deinit_fs_db(fs_handles_db * fsh)
 {
-	fs_entry * next_entry;
-
-	PRINT_DEBUG("deinit_fs_db called");
-
-	if( fsh )
+	if (fsh)
 	{
-		while( fsh->entry_list )
+		for (int i = 0; i < HASH_TABLE_SIZE; i++)
 		{
-			next_entry = fsh->entry_list->next;
-
-			if( fsh->entry_list->watch_descriptor != -1 )
+			hash_node *node = &fsh->hash_table_by_name[i];
+			if (node->entries)
 			{
-				// Disable the inotify watch point
-				inotify_handler_rmwatch( fsh->mtp_ctx, fsh->entry_list->watch_descriptor );
-				fsh->entry_list->watch_descriptor = -1;
+				for (uint32_t j = 0; j < node->size; j++)
+				{
+					if (node->entries[j]->watch_descriptor != -1)
+					{
+						inotify_handler_rmwatch(fsh->mtp_ctx, node->entries[j]->watch_descriptor);
+					}
+
+				}
+				free(node->entries);
 			}
+		}
 
-			if( fsh->entry_list->name )
-				free( fsh->entry_list->name );
+		entry_close(fsh, fsh->entry_list);
 
-			free( fsh->entry_list );
-
-			fsh->entry_list = next_entry;
+		// Free pool memory
+		fs_entry_pool_block *current = fsh->pool_head;
+		while (current)
+		{
+			fs_entry_pool_block *next = current->next;
+			for (int i = 0; i < POOL_BLOCK_SIZE; i++)
+			{
+				if (current->entries[i].name)
+				{
+					free(current->entries[i].name);
+				}
+			}
+			free(current);
+			current = next;
 		}
 
 		free(fsh);
 	}
-
-	return;
 }
 
 fs_entry * search_entry(fs_handles_db * db, filefoundinfo *fileinfo, uint32_t parent, uint32_t storage_id)
 {
-	fs_entry * entry_list;
-
 	if( !db )
 		return NULL;
 
-	entry_list = db->entry_list;
-
-	while( entry_list )
-	{
-		if( !( entry_list->flags & ENTRY_IS_DELETED ) && ( entry_list->parent == parent ) && ( entry_list->storage_id == storage_id ) && entry_list->name )
-		{
-			if( !strcmp(entry_list->name,fileinfo->filename) )
-			{
-				return entry_list;
-			}
-		}
-
-		entry_list = entry_list->next;
-	}
-
-	return NULL;
+	return find_entry(db, fileinfo->filename, parent, storage_id);
 }
 
 fs_entry * alloc_entry(fs_handles_db * db, filefoundinfo *fileinfo, uint32_t parent, uint32_t storage_id)
 {
 	fs_entry * entry;
 
-	entry = malloc(sizeof(fs_entry));
-	if( entry )
+	if (db->pool_free_count == 0)
 	{
-		memset(entry,0,sizeof(fs_entry));
-
-		entry->handle = db->next_handle;
-		db->next_handle++;
-		entry->parent = parent;
-		entry->storage_id = storage_id;
-
-		entry->name = malloc(strlen(fileinfo->filename)+1);
-		if( entry->name )
+		if (!allocate_pool_block(db))
 		{
-			strcpy(entry->name,fileinfo->filename);
+			return NULL;
 		}
-
-		entry->size = fileinfo->size;
-
-		entry->watch_descriptor = -1;
-
-		if( fileinfo->isdirectory )
-			entry->flags = ENTRY_IS_DIR;
-		else
-			entry->flags = 0x00000000;
-
-		entry->next = db->entry_list;
-
-		db->entry_list = entry;
 	}
+
+	entry = &db->pool_head->entries[--db->pool_free_count];
+	memset(entry, 0, sizeof(fs_entry));
+
+	entry->handle = db->next_handle;
+	db->next_handle++;
+	entry->parent = parent;
+	entry->storage_id = storage_id;
+
+	entry->name = strdup(fileinfo->filename);
+	if( !entry->name )
+	{
+		memset(entry, 0, sizeof(fs_entry));
+		db->pool_free_count++;
+		db->next_handle--;
+
+		return NULL;
+	}
+
+	entry->size = fileinfo->size;
+
+	entry->watch_descriptor = -1;
+
+	if (fileinfo->isdirectory)
+		entry->flags = ENTRY_IS_DIR;
+	else
+		entry->flags = 0x00000000;
+
+	// Add entry to hash table
+	insert_entry(db, entry);
+
+	// Maintain backward compatibility with list linkage
+	entry->next = db->entry_list;
+	db->entry_list = entry;
 
 	return entry;
 }
@@ -342,38 +348,43 @@ fs_entry * alloc_root_entry(fs_handles_db * db, uint32_t storage_id)
 {
 	fs_entry * entry;
 
-	if( !db )
+	if (!db)
 		return NULL;
 
-	entry = malloc(sizeof(fs_entry));
-	if( entry )
+	if (db->pool_free_count == 0)
 	{
-		memset(entry,0,sizeof(fs_entry));
-
-		entry->handle = 0x00000000;
-		entry->parent = 0x00000000;
-		entry->storage_id = storage_id;
-
-		entry->name = malloc(strlen("/")+1);
-		if( entry->name )
+		if (!allocate_pool_block(db))
 		{
-			strcpy(entry->name,"/");
+			return NULL;
 		}
-
-		entry->size = 1;
-
-		entry->watch_descriptor = -1;
-
-		entry->flags = ENTRY_IS_DIR;
-
-		entry->next = db->entry_list;
-
-		db->entry_list = entry;
 	}
+
+	entry = &db->pool_head->entries[--db->pool_free_count];
+	memset(entry, 0, sizeof(fs_entry));
+
+	entry->handle = 0x00000000;
+	entry->parent = 0x00000000;
+	entry->storage_id = storage_id;
+
+	entry->name = strdup("/");
+	if (!entry->name)
+	{
+		return NULL;
+	}
+
+	entry->size = 1;
+	entry->watch_descriptor = -1;
+	entry->flags = ENTRY_IS_DIR;
+
+	// Add root entry to hash table
+	insert_entry(db, entry);
+
+	// Maintain backward compatibility with list linkage
+	entry->next = db->entry_list;
+	db->entry_list = entry;
 
 	return entry;
 }
-
 
 fs_entry * add_entry(fs_handles_db * db, filefoundinfo *fileinfo, uint32_t parent, uint32_t storage_id)
 {
@@ -500,24 +511,21 @@ fs_entry * get_next_child_handle(fs_handles_db * db)
 
 fs_entry * get_entry_by_handle(fs_handles_db * db, uint32_t handle)
 {
-	fs_entry * entry_list;
+	uint32_t index = hash_function_handle(handle) % HASH_TABLE_SIZE;
+	hash_node *node = &db->hash_table_by_handle[index];
 
-	entry_list = db->entry_list;
-
-	while( entry_list )
+	for (uint32_t i = 0; i < node->size; i++)
 	{
-		if( !( entry_list->flags & ENTRY_IS_DELETED ) && ( entry_list->handle == handle ) )
+		if( !(  node->entries[i]->flags & ENTRY_IS_DELETED ) && (  node->entries[i]->handle == handle ) )
 		{
-			if( mtp_get_storage_root(db->mtp_ctx, entry_list->storage_id) )
+			if( mtp_get_storage_root(db->mtp_ctx,  node->entries[i]->storage_id) )
 			{
-				return entry_list;
+				return  node->entries[i];
 			}
 		}
-
-		entry_list = entry_list->next;
 	}
 
-	return 0;
+	return NULL;
 }
 
 fs_entry * get_entry_by_handle_and_storageid(fs_handles_db * db, uint32_t handle, uint32_t storage_id)
@@ -538,19 +546,39 @@ fs_entry * get_entry_by_handle_and_storageid(fs_handles_db * db, uint32_t handle
 	return NULL;
 }
 
+static int external_symlinks_allowed(fs_handles_db * db, fs_entry * entry)
+{
+	uint32_t flags;
+
+	flags = mtp_get_storage_flags(db->mtp_ctx, entry->storage_id);
+
+	return flags != 0xFFFFFFFF && ( flags & UMTP_STORAGE_EXTERNAL_SYMLINKS );
+}
+
 char * build_full_path(fs_handles_db * db,char * root_path,fs_entry * entry)
 {
 	int totallen,namelen;
 	fs_entry * curentry;
-	char * full_path;
+	char *full_path;
+	char *retpath;
 	int full_path_offset;
+	int root_path_len;
+	int last_entry_len;
 
 	full_path = NULL;
 
 	if( !entry )
+	{
+		PRINT_ERROR("build_full_path : NULL entry !");
 		return full_path;
+	}
 
 	curentry = entry;
+
+	last_entry_len = 0;
+	if(curentry->name)
+		last_entry_len = strlen(curentry->name);
+
 	totallen = 0;
 	do
 	{
@@ -572,91 +600,175 @@ char * build_full_path(fs_handles_db * db,char * root_path,fs_entry * entry)
 
 	if(root_path)
 	{
-		totallen += strlen(root_path);
+		root_path_len = strlen(root_path);
+		totallen += root_path_len;
 	}
 
 	full_path = malloc(totallen+1);
-	if( full_path )
+	if( !full_path )
 	{
-		memset(full_path,0,totallen+1);
-		full_path_offset = totallen;
-		curentry = entry;
-
-		do
-		{
-			if(curentry->name)
-				namelen = strlen(curentry->name);
-			else
-				namelen = 0;
-
-			full_path_offset -= namelen;
-
-			if( namelen )
-				memcpy(&full_path[full_path_offset],curentry->name,namelen);
-
-			full_path_offset--;
-
-			full_path[full_path_offset] = '/';
-
-			if(curentry->parent && curentry->parent!=0xFFFFFFFF)
-			{
-				curentry = get_entry_by_handle(db, curentry->parent);
-			}
-			else
-			{
-				curentry = NULL;
-			}
-		}while(curentry);
-
-		if(root_path)
-		{
-			memcpy(&full_path[0],root_path,strlen(root_path));
-		}
-
-		if(entry->name)
-			PRINT_DEBUG("build_full_path : %s -> %s",entry->name, full_path);
+		PRINT_ERROR("build_full_path : Path allocation error !");
+		return NULL;
 	}
 
-	return full_path;
+	retpath = full_path;
+
+	memset(full_path,0,totallen+1);
+	full_path_offset = totallen;
+	curentry = entry;
+
+	do
+	{
+		if(curentry->name)
+			namelen = strlen(curentry->name);
+		else
+			namelen = 0;
+
+		full_path_offset -= namelen;
+
+		if( namelen )
+			memcpy(&full_path[full_path_offset],curentry->name,namelen);
+
+		full_path_offset--;
+
+		full_path[full_path_offset] = '/';
+
+		if(curentry->parent && curentry->parent!=0xFFFFFFFF)
+		{
+			curentry = get_entry_by_handle(db, curentry->parent);
+		}
+		else
+		{
+			curentry = NULL;
+		}
+	}while(curentry);
+
+	if(root_path)
+	{
+		memcpy(&full_path[0],root_path,root_path_len);
+		retpath = realpath( full_path, NULL);
+
+		if( !retpath )
+		{
+			if( errno == ENOENT)
+			{
+				// The final object probably doesn't exist yet...
+				// Check the parent entry and concatenate the sanitized object name...
+				int idx=strlen(full_path) - last_entry_len;
+				if(idx>=0)
+				{
+					// Remove the non existant object
+					full_path[idx] = 0;
+
+					// And check the parent folder...
+					char *realparentpath = realpath( full_path, NULL);
+					if(realparentpath)
+					{
+						char * tmpstr;
+						int len = strlen(realparentpath)+1+last_entry_len+1;
+
+						tmpstr = malloc(len);
+						if(tmpstr)
+						{
+							memset(tmpstr,0,len);
+							strcpy(tmpstr,realparentpath);
+							strcat(tmpstr,"/");
+							idx = strlen(tmpstr);
+							strcat(tmpstr,entry->name);
+
+							if ( sanitize_name(&tmpstr[idx], last_entry_len) == 1 )
+							{
+								retpath = tmpstr;
+							}
+							else
+							{
+								free(tmpstr);
+							}
+						}
+
+						free(realparentpath);
+					}
+				}
+			}
+			else
+			{
+				PRINT_ERROR("build_full_path : Null retpath ! [%s] (Src path : %s)" , strerror(errno) , full_path);
+				retpath = NULL;
+				free(full_path);
+
+				return NULL;
+			}
+		}
+
+		free(full_path);
+
+		if( !retpath )
+		{
+			PRINT_ERROR("build_full_path : Can't resolve the object path !");
+			return NULL;
+		}
+
+		// The prefix must end on a path component: "/data" does not contain "/data2".
+		if( ( strncmp(root_path, retpath, root_path_len ) ||
+			( root_path[root_path_len - 1] != '/' && retpath[root_path_len] != '/' && retpath[root_path_len] != '\0' ) ) &&
+			!external_symlinks_allowed(db, entry) )
+		{
+			// Different Storage root path ! System path traversal attempt ?
+			PRINT_ERROR("build_full_path : Storage root folder mismatch !");
+#ifdef DEBUG
+			PRINT_DEBUG("build_full_path : Storage root folder mismatch ! : Storage root = %s Suspicious path = %s",root_path, retpath);
+#endif
+			free(retpath);
+			retpath = NULL;
+		}
+
+	}
+
+#ifdef DEBUG
+	if(entry->name)
+		PRINT_DEBUG("build_full_path : %s -> %s",entry->name, retpath);
+#endif
+
+	return retpath;
 }
 
-int entry_open(fs_handles_db * db, fs_entry * entry)
+int entry_open(fs_handles_db * db, fs_entry * entry, int flags, mode_t mode)
 {
-	int file;
 	char * full_path;
 
-	file = -1;
+	if (entry->file_descriptor > 0)
+		return entry->file_descriptor;
 
 	full_path = build_full_path(db,mtp_get_storage_root(db->mtp_ctx, entry->storage_id), entry);
 	if( full_path )
 	{
-		file = -1;
-
 		if(!set_storage_giduid(db->mtp_ctx, entry->storage_id))
 		{
-			file = open(full_path,O_RDONLY | O_LARGEFILE);
+			entry->file_descriptor = open(full_path, flags, mode);
 		}
 
 		restore_giduid(db->mtp_ctx);
 
-		if( file == -1 )
+#ifdef DEBUG
+		if( entry->file_descriptor == -1 )
 			PRINT_DEBUG("entry_open : Can't open %s !",full_path);
+#endif
 
 		free(full_path);
 	}
 
-	return file;
+	return entry->file_descriptor;
 }
 
-int entry_read(fs_handles_db * db, int file, unsigned char * buffer_out, mtp_offset offset, mtp_size size)
+int entry_read(fs_handles_db * db, fs_entry * entry, unsigned char * buffer_out, mtp_offset offset, mtp_size size)
 {
 	int totalread;
 
-	if( file != -1 )
+	if( entry->file_descriptor != -1 )
 	{
-		lseek64(file, offset, SEEK_SET);
+		lseek64(entry->file_descriptor, offset, SEEK_SET);
 
-		totalread = read( file, buffer_out, size );
+		totalread = read( entry->file_descriptor, buffer_out, size );
 
 		return totalread;
 	}
@@ -664,10 +776,19 @@ int entry_read(fs_handles_db * db, int file, unsigned char * buffer_out, mtp_off
 	return 0;
 }
 
-void entry_close(int file)
+void entry_close(fs_handles_db * db, fs_entry * entry)
 {
-	if( file != -1 )
-		close(file);
+	if(!entry || !db)
+		return;
+
+	if( entry->file_descriptor != -1 )
+	{
+		if (((mtp_ctx *)db->mtp_ctx)->sync_when_close)
+			fsync(entry->file_descriptor);
+
+		close(entry->file_descriptor);
+	}
+	entry->file_descriptor = -1;
 }
 
 fs_entry * get_entry_by_wd( fs_handles_db * db, int watch_descriptor, fs_entry * entry_list )
