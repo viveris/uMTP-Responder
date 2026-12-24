@@ -81,7 +81,7 @@ int poke16(void * buffer, int index, int maxsize, uint16_t data)
 	if(index < 0)
 		return index;
 
-	if(index + 2 >= maxsize)
+	if(maxsize < 2 || index > maxsize - 2)
 	{
 #ifdef DEBUG
 		PRINT_DEBUG("poke16 : buffer overrun operation attempt ! index : %d, maxise : %d",index,maxsize);
@@ -104,7 +104,7 @@ int poke08(void * buffer, int index, int maxsize, uint8_t data)
 	if(index < 0)
 		return index;
 
-	if(index + 1 >= maxsize)
+	if(maxsize < 1 || index > maxsize - 1)
 	{
 #ifdef DEBUG
 		PRINT_DEBUG("poke08 : buffer overrun operation attempt ! index : %d, maxise : %d",index,maxsize);
@@ -113,6 +113,7 @@ int poke08(void * buffer, int index, int maxsize, uint8_t data)
 	}
 
 	*(((unsigned char *)buffer) + index) = ((uint8_t)data);
+
 	return index + 1;
 }
 
