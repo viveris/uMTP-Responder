@@ -546,6 +546,16 @@ static void handle_setup_request(usb_gadget * ctx, struct usb_ctrlrequest* setup
 				pthread_mutex_unlock( &mtp_context->cancel_mutex );
 			}
 
+			// GadgetFS : the request data must be read here, otherwise the next event read fails.
+			// (FunctionFS : they are dropped by the next event read)
+			if( !mtp_context->usb_cfg.usb_functionfs_mode && setup->wLength )
+			{
+				status = read (ctx->usb_device, buffer, setup->wLength < sizeof(buffer) ? setup->wLength : sizeof(buffer));
+				if( status < 0 )
+				{
+					PRINT_ERROR("handle_setup_request - MTP_REQ_CANCEL : usb device read error !");
+				}
+			}
 
 			PRINT_DEBUG("MTP_REQ_CANCEL done !");
 
