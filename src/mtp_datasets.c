@@ -198,7 +198,7 @@ int build_objectinfo_dataset(mtp_ctx * ctx, void * buffer, int maxsize,fs_entry 
 	{
 		if(path)
 			free(path);
-		return 0;
+		return -1;
 	}
 
 	ofs = poke32(buffer, ofs, maxsize, entry->storage_id);                                       // StorageID  (NR)
