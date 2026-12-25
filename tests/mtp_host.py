@@ -137,15 +137,12 @@ class FakeUsb:
 
     def stop(self):
         """Ask the daemon to exit. Returns its exit code, None if it doesn't exit."""
-        # Sent again if needed : the daemon misses a signal received just before its select() call.
-        for _ in range(TIMEOUT):
-            if self.process.poll() is None:
-                self.process.send_signal(signal.SIGTERM)
-            try:
-                return self.process.wait(1)
-            except subprocess.TimeoutExpired:
-                pass
-        return None
+        if self.process.poll() is None:
+            self.process.send_signal(signal.SIGTERM)
+        try:
+            return self.process.wait(TIMEOUT)
+        except subprocess.TimeoutExpired:
+            return None
 
     def cleanup(self):
         if self.process and self.process.poll() is None:
