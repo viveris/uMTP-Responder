@@ -804,6 +804,13 @@ int mtp_incoming_packet(mtp_ctx * ctx)
 		if(!size)
 			return 0; // ZLP
 
+		// The buffer still contains the previous packet : don't execute it again.
+		if( size < (int)sizeof(MTP_PACKET_HEADER) )
+		{
+			PRINT_WARN("incoming_packet : Packet too short (%d) ! Ignored", size);
+			return 0;
+		}
+
 		mtp_packet_hdr = (MTP_PACKET_HEADER *)ctx->rdbuffer;
 
 		PRINT_DEBUG("MTP Packet size : %d bytes", mtp_packet_hdr->length);
