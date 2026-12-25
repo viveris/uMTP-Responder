@@ -56,6 +56,14 @@ uint32_t mtp_op_SetObjectPropValue(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_
 
 		case MTP_CONTAINER_TYPE_DATA:
 
+			// The string must be complete : the buffer still contains the previous data.
+			if( *size < (int)sizeof(MTP_PACKET_HEADER) + 1 ||
+				*size < (int)sizeof(MTP_PACKET_HEADER) + 1 + (int)peek(mtp_packet_hdr, sizeof(MTP_PACKET_HEADER), 1) * 2 )
+			{
+				ctx->SetObjectPropValue_Handle = 0xFFFFFFFF;
+				return MTP_RESPONSE_INVALID_DATASET;
+			}
+
 			// Held during the rename too : the inotify thread must see the updated entry.
 			if( pthread_mutex_lock( &ctx->inotify_mutex ) )
 				return MTP_RESPONSE_GENERAL_ERROR;

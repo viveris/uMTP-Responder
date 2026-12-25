@@ -232,7 +232,14 @@ int parse_incoming_dataset(mtp_ctx * ctx,void * datain,int size,uint32_t * newha
 	if( check_storage_access( ctx, storage_id, 1, &response_code) )
 		return response_code;
 
+	// The buffer still contains the previous dataset : never use more than what was received.
+	if( size < (int)sizeof(MTP_PACKET_HEADER) + 0x35 )
+		return size < 0 ? MTP_RESPONSE_INCOMPLETE_TRANSFER : MTP_RESPONSE_INVALID_DATASET;
+
 	dataset_ptr = (datain + sizeof(MTP_PACKET_HEADER));
+
+	if( size < (int)sizeof(MTP_PACKET_HEADER) + 0x35 + (int)peek(dataset_ptr,0x34, 1) * 2 )
+		return MTP_RESPONSE_INVALID_DATASET;
 
 	switch( tmp_hdr->code )
 	{
