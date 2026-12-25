@@ -407,10 +407,10 @@ int parse_incoming_dataset(mtp_ctx * ctx,void * datain,int size,uint32_t * newha
 								// (A dangling link can't be resolved and is rejected by O_NOFOLLOW)
 								real_path = realpath(tmp_path, NULL);
 
-								if( !real_path || is_path_in_storage(ctx->fs_db, mtp_get_storage_root(ctx, storage_id), real_path, storage_id) )
+								if( !real_path || ( is_path_in_storage(ctx->fs_db, mtp_get_storage_root(ctx, storage_id), real_path, storage_id) && !is_special_file(real_path) ) )
 								{
 									file = open(real_path ? real_path : tmp_path,
-											O_WRONLY | O_CREAT | O_TRUNC | O_LARGEFILE | O_NOFOLLOW,
+											O_WRONLY | O_CREAT | O_TRUNC | O_LARGEFILE | O_NOFOLLOW | O_NONBLOCK,
 											S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH);
 								}
 

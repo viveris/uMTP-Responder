@@ -803,6 +803,17 @@ char * build_object_path(fs_handles_db * db, char * root_path, fs_entry * entry)
 	return path;
 }
 
+// Pipes, sockets and devices : opening them can block forever or have side effects.
+int is_special_file(const char * path)
+{
+	struct stat64 filestat;
+
+	if( stat64(path, &filestat) )
+		return 0;
+
+	return !S_ISREG(filestat.st_mode) && !S_ISDIR(filestat.st_mode);
+}
+
 int entry_open(fs_handles_db * db, fs_entry * entry, int flags, mode_t mode)
 {
 	char * full_path;
@@ -816,7 +827,9 @@ int entry_open(fs_handles_db * db, fs_entry * entry, int flags, mode_t mode)
 		if(!set_storage_giduid(db->mtp_ctx, entry->storage_id))
 		{
 			// full_path is already resolved : a remaining link is a dangling or a just swapped one.
-			entry->file_descriptor = open(full_path, flags | O_NOFOLLOW, mode);
+			// O_NONBLOCK : no effect on the regular files, never block on a just swapped pipe.
+			if( !is_special_file(full_path) )
+				entry->file_descriptor = open(full_path, flags | O_NOFOLLOW | O_NONBLOCK, mode);
 		}
 
 		restore_giduid(db->mtp_ctx);
