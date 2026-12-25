@@ -125,6 +125,24 @@ To get the current flags/options available :
 make help
 ```
 
+## How to test it ?
+
+```c
+make test
+```
+
+This runs the umtprd binary on the build machine, without any USB hardware or root access : the FunctionFS end points are
+replaced by local sockets, and a small MTP host written in Python sends the requests (Python 3.9 or later is needed, without any
+additional module). It takes a few seconds, and is executed by GitHub at each push.
+
+To run only some tests :
+
+```c
+make test TESTS="test_mtp.Files test_mtp.Events.test_file_changes"
+```
+
+These tests don't cover the USB drivers and the GadgetFS mode : a test on a real target is still needed for them.
+
 ## How to set it up ?
 
 A config file should copied into the folder /etc/umtprd/umtprd.conf

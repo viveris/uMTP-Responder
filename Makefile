@@ -41,6 +41,20 @@ $(ops_objects): obj/%.o: src/mtp_operations/%.c | output_dir
 output_dir:
 	@mkdir -p obj
 
+# Run the tests : no USB hardware or root access needed, only Python 3.
+# One test only : make test TESTS="test_mtp.Files.test_rename"
+PYTHON ?= python3
+TESTS ?= discover
+
+test: umtprd obj/fake_ffs.so
+	PYTHONPATH=tests ${PYTHON} -B -m unittest $(if $(filter discover,$(TESTS)),discover -v -s tests,-v $(TESTS))
+
+# Built without CFLAGS : this library is loaded in umtprd, it must not be instrumented.
+obj/fake_ffs.so: tests/fake_ffs.c | output_dir
+	${CC} -Wall -O2 -shared -fPIC -o $@ $^ -ldl
+
+.PHONY: all test clean help
+
 clean:
 	rm -Rf  *.o  .*.o  .*.o.* *.ko  .*.ko  *.mod.* .*.mod.* .*.cmd umtprd obj
 
@@ -64,5 +78,8 @@ help:
 	@echo
 	@echo Debug build :
 	@echo "make DEBUG=1"
+	@echo
+	@echo "Run the tests (native build only) :"
+	@echo "make test"
 	@echo
 	@echo You can combine most of these options.
