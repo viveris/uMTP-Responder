@@ -557,6 +557,45 @@ int check_handle_access( mtp_ctx * ctx, fs_entry * entry, uint32_t handle, int w
 	return check_storage_access( ctx, entry->storage_id, wraccess, response);
 }
 
+// Operations followed by a data phase from the host.
+static int has_host_data_phase(uint16_t code)
+{
+	switch( code )
+	{
+		case MTP_OPERATION_SEND_OBJECT_INFO:
+		case MTP_OPERATION_SEND_OBJECT:
+		case MTP_OPERATION_SEND_PARTIAL_OBJECT:
+		case MTP_OPERATION_SET_DEVICE_PROP_VALUE:
+		case MTP_OPERATION_SET_OBJECT_PROP_VALUE:
+		case MTP_OPERATION_SET_OBJECT_PROP_LIST:
+		case MTP_OPERATION_SEND_OBJECT_PROP_LIST:
+		case MTP_OPERATION_SET_OBJECT_REFERENCES:
+			return 1;
+		default:
+			return 0;
+	}
+}
+
+// Read and drop the end of the data phase : otherwise it would be executed as commands.
+// size : size of the last received block. The data phase ends with a short block.
+// Returns -1 if the transfer is cancelled by the host.
+static int drop_host_data(mtp_ctx * ctx, int size)
+{
+	int cancelled;
+
+	ctx->transferring_file_data = 1;
+
+	while( size == ctx->usb_rd_buffer_max_size && !ctx->cancel_req )
+		size = read_usb(ctx->usb_ctx, ctx->rdbuffer2, ctx->usb_rd_buffer_max_size);
+
+	ctx->transferring_file_data = 0;
+
+	cancelled = ctx->cancel_req;
+	ctx->cancel_req = 0;
+
+	return cancelled ? -1 : 0;
+}
+
 int process_in_packet(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr, int rawsize)
 {
 	uint32_t params[5];
@@ -573,6 +612,27 @@ int process_in_packet(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr, int raws
 	params_size = 0; // No response parameter by default
 
 	size = rawsize;
+
+	if( mtp_packet_hdr->operation == MTP_CONTAINER_TYPE_DATA )
+	{
+		response_code = ctx->refused_response;
+		ctx->refused_response = 0;
+
+		if( !response_code && !has_host_data_phase(mtp_packet_hdr->code) )
+			response_code = MTP_RESPONSE_OPERATION_NOT_SUPPORTED;
+
+		if( response_code )
+		{
+			PRINT_DEBUG("Data phase of a refused operation dropped");
+
+			if( drop_host_data(ctx, rawsize) < 0 )
+				response_code = MTP_RESPONSE_NO_RESPONSE;
+
+			goto send_response;
+		}
+	}
+
+	ctx->refused_response = 0;
 
 	switch( mtp_packet_hdr->code )
 	{
@@ -678,6 +738,25 @@ int process_in_packet(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr, int raws
 
 		break;
 	}
+
+	if( response_code != MTP_RESPONSE_NO_RESPONSE && has_host_data_phase(mtp_packet_hdr->code) )
+	{
+		if( mtp_packet_hdr->operation == MTP_CONTAINER_TYPE_COMMAND &&
+			( mtp_packet_hdr->code != MTP_OPERATION_SEND_OBJECT_INFO || !ctx->fs_db ) )
+		{
+			// Refused before the data phase. The host sends its data anyway : respond after them.
+			ctx->refused_response = response_code;
+			response_code = MTP_RESPONSE_NO_RESPONSE;
+		}
+		else
+		{
+			// Some data may remain (operation failure or too much data).
+			if( drop_host_data(ctx, size) < 0 )
+				response_code = MTP_RESPONSE_NO_RESPONSE;
+		}
+	}
+
+send_response:
 
 	// Send the status response
 	if(response_code != MTP_RESPONSE_NO_RESPONSE)
