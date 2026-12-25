@@ -32,6 +32,7 @@
 #include <stdio.h>
 #include <limits.h>
 #include <signal.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -696,6 +697,7 @@ int mtp_incoming_packet(mtp_ctx * ctx)
 	if(!ctx)
 		return 0;
 
+	errno = 0;
 	size = read_usb(ctx->usb_ctx, ctx->rdbuffer, ctx->usb_rd_buffer_max_size);
 
 	if(size>=0)
@@ -730,6 +732,11 @@ int mtp_incoming_packet(mtp_ctx * ctx)
 	}
 	else
 	{
+		// Interrupted by a signal (process stopped and continued, late cancel request...) : not an USB error.
+		// The I/O thread checks if it must exit before the next read.
+		if( errno == EINTR )
+			return 0;
+
 		PRINT_ERROR("incoming_packet : Read Error (%d)!",size);
 	}
 
