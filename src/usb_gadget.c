@@ -633,6 +633,33 @@ stall:
 }
 
 // GadgetFS mode handler
+// Bus reset or disconnection : drop the session and close the end points.
+// They are opened again when the host sets the configuration.
+static void gadgetfs_disconnect(usb_gadget * ctx)
+{
+	int i;
+
+	stop_io_thread(ctx);
+	mtp_release_usb_handle(mtp_context);
+
+	for( i = 0; i < EP_NB_OF_DESCRIPTORS; i++ )
+	{
+		if( ctx->ep_handles[i] >= 0 )
+			close( ctx->ep_handles[i] );
+
+		ctx->ep_handles[i] = -1;
+	}
+
+	pthread_mutex_lock( &mtp_context->inotify_mutex );
+	deinit_fs_db(mtp_context->fs_db);
+	mtp_context->fs_db = 0;
+	pthread_mutex_unlock( &mtp_context->inotify_mutex );
+
+	mtp_set_usb_handle(mtp_context, ctx, mtp_context->usb_cfg.usb_max_packet_size);
+
+	ctx->stop = 0;
+}
+
 int handle_ep0(usb_gadget * ctx)
 {
 	struct timeval timeout;
@@ -704,7 +731,7 @@ int handle_ep0(usb_gadget * ctx)
 					timeout.tv_sec = 1;
 					timeout.tv_usec = 0;
 
-					stop_io_thread(ctx);
+					gadgetfs_disconnect(ctx);
 				break;
 
 				case GADGETFS_SETUP:
