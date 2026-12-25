@@ -251,6 +251,12 @@ int main(int argc, char *argv[])
 		sa.sa_handler = wakeup_signal_handler;
 		sigaction(SIGUSR1, &sa, NULL);
 
+		// Blocked in all the threads : only received while waiting for the USB events (see wait_usb_event).
+		sigemptyset(&sa.sa_mask);
+		sigaddset(&sa.sa_mask, SIGTERM);
+		sigaddset(&sa.sa_mask, SIGINT);
+		pthread_sigmask(SIG_BLOCK, &sa.sa_mask, NULL);
+
 		PRINT_DEBUG("starting main thread");
 		retcode = main_thread(conffile);
 		if( retcode )

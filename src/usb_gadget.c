@@ -622,6 +622,37 @@ stall:
 	}
 }
 
+// Wait for an event on the usb device. No time limit if timeout->tv_sec is 0.
+// The shutdown signals are blocked (see main) and only received during this wait :
+// they can't be missed, even if they are sent just before it.
+static int wait_usb_event(int fd, fd_set * read_set, struct timeval * timeout)
+{
+	struct timespec ts;
+	sigset_t mask;
+	int ret;
+
+	if( shutdown_requested )
+	{
+		errno = EINTR;
+		return -1;
+	}
+
+	pthread_sigmask(SIG_SETMASK, NULL, &mask);
+	sigdelset(&mask, SIGTERM);
+	sigdelset(&mask, SIGINT);
+
+	ts.tv_sec = timeout->tv_sec;
+	ts.tv_nsec = timeout->tv_usec * 1000;
+
+	ret = pselect(fd + 1, read_set, NULL, NULL, timeout->tv_sec ? &ts : NULL, &mask);
+
+	// Time limit reached : not used anymore.
+	if( !ret )
+		timeout->tv_sec = 0;
+
+	return ret;
+}
+
 // GadgetFS mode handler
 int handle_ep0(usb_gadget * ctx)
 {
@@ -639,15 +670,10 @@ int handle_ep0(usb_gadget * ctx)
 		FD_ZERO(&read_set);
 		FD_SET(ctx->usb_device, &read_set);
 
-		if(timeout.tv_sec)
-		{
-			ret = select(ctx->usb_device+1, &read_set, NULL, NULL, &timeout);
-		}
-		else
-		{
+		if(!timeout.tv_sec)
 			PRINT_DEBUG("handle_ep0 : Select without timeout");
-			ret = select(ctx->usb_device+1, &read_set, NULL, NULL, NULL);
-		}
+
+		ret = wait_usb_event(ctx->usb_device, &read_set, &timeout);
 
 		if(ctx->wait_connection && ret == 0 )
 			continue;
@@ -778,15 +804,10 @@ int handle_ffs_ep0(usb_gadget * ctx)
 		FD_ZERO(&read_set);
 		FD_SET(ctx->usb_device, &read_set);
 
-		if(timeout.tv_sec)
-		{
-			ret = select(ctx->usb_device+1, &read_set, NULL, NULL, &timeout);
-		}
-		else
-		{
+		if(!timeout.tv_sec)
 			PRINT_DEBUG("Select without timeout");
-			ret = select(ctx->usb_device+1, &read_set, NULL, NULL, NULL);
-		}
+
+		ret = wait_usb_event(ctx->usb_device, &read_set, &timeout);
 
 		if(ctx->wait_connection && ret == 0 )
 			continue;
