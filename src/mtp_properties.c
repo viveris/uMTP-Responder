@@ -636,7 +636,13 @@ static char * getObjectPropFilename(MTP_PACKET_HEADER * mtp_packet_hdr)
 	if( stringlen > FS_HANDLE_MAX_FILENAME_SIZE)
 		stringlen = FS_HANDLE_MAX_FILENAME_SIZE;
 
-	unicode2charstring(filename, (uint16_t *) ((char*)(mtp_packet_hdr) + sizeof(MTP_PACKET_HEADER) + 1), FS_HANDLE_MAX_FILENAME_SIZE + 1);
+	// A truncated name could be the name of another file.
+	if( unicode2charstring(filename, (uint16_t *) ((char*)(mtp_packet_hdr) + sizeof(MTP_PACKET_HEADER) + 1), FS_HANDLE_MAX_FILENAME_SIZE + 1) )
+	{
+		PRINT_ERROR("getObjectPropFilename : Object name too long !");
+		free(filename);
+		return NULL;
+	}
 	filename[ FS_HANDLE_MAX_FILENAME_SIZE ] = 0;
 
 	if (sanitize_name(filename, FS_HANDLE_MAX_FILENAME_SIZE + 1 ) != 1 )
