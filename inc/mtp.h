@@ -132,6 +132,9 @@ typedef struct mtp_ctx_
 	mtp_size SendObjInfoSize;
 	mtp_offset SendObjInfoOffset;
 
+	// Response to send at the end of the data phase, if the operation was refused. 0 if none.
+	uint32_t refused_response;
+
 	uint32_t SetObjectPropValue_Handle;
 	uint32_t SetObjectPropValue_PropCode;
 
