@@ -8,18 +8,32 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        options: ["", "DEBUG=1", "SYSTEMD=1", "USE_SYSLOG=1", "OLD_FUNCTIONFS_DESCRIPTORS=1"]
     steps:
-    - uses: actions/checkout@v1
-    - name: make
+    - uses: actions/checkout@v4
+    - name: install libsystemd
+      if: matrix.options == 'SYSTEMD=1'
       run: |
-        make
-        make clean
-        make DEBUG=1
         sudo apt-get update
-        sudo apt-get install libsystemd-dev
-        make clean
-        make SYSTEMD=1
-        make clean
-        make USE_SYSLOG=1
-        make clean
-        make OLD_FUNCTIONFS_DESCRIPTORS=1
+        sudo apt-get install -y libsystemd-dev
+    - name: make
+      run: make ${{ matrix.options }}
+    - name: make test
+      run: make ${{ matrix.options }} test
+
+  sanitizer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CFLAGS: -fsanitize=address -fno-omit-frame-pointer
+      LDFLAGS: -fsanitize=address
+    steps:
+    - uses: actions/checkout@v4
+    - name: make
+      run: make DEBUG=1
+    - name: make test
+      run: make DEBUG=1 test
