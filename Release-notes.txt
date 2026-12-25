@@ -10,6 +10,137 @@
 * Release notes
 =================================================
 
+Noteworthy changes in release v2.0.0 (2026-Dec-26)
+=================================================
+
+* Behavior changes, to check when updating from v1.8.1 :
+
+    * The symlinks leading outside of the storage folder are not listed or served
+      anymore, unless the new "external_symlinks" storage option is set.
+
+    * The battery level property is only reported if the new "battery_capacity" option
+      is set.
+
+    * Renaming an object to the name of an existing file or folder is now refused.
+      The existing file was silently replaced before.
+
+    * The "-cmd:" parameters are only sent to a running daemon. They don't start the daemon
+      anymore : umtprd now returns an error if it is not running.
+
+* New configuration options :
+
+    * "external_symlinks" storage option : serve the symlinks that lead outside of the
+      storage folder. Please read the warning in umtprd.conf before using it.
+
+    * "battery_capacity" : file to read to get the battery level (0-100), such as a Linux
+      power supply "capacity" attribute.
+
+    * "perceived_device_type" : device type reported to the host. It is used by some hosts
+      (Windows...) to select the device icon.
+
+    * "device_icon" : custom device icon (Windows .ico file).
+
+    * "mtp_sync_partner" : synchronization partner string.
+
+* Drop-in configuration files
+
+    The files "<config file>.d/*.conf" (/etc/umtprd/umtprd.conf.d/*.conf by default) are
+    read in alphabetical order after the main configuration file. They can add settings to
+    the main file or override them.
+
+* Clean shutdown
+
+    The daemon now exits cleanly on SIGTERM and SIGINT, and removes its message queue.
+
+* Security fixes :
+
+    * Names sent by the host are checked : path traversal outside of the storage is
+      refused when creating or renaming an object.
+
+    * A file can't be written outside of the storage through a symlink anymore.
+
+    * Deleting or renaming a symlink doesn't delete or rename its target anymore.
+
+    * The storage access rights (locked, not mounted, read only) are now checked in all
+      the operations.
+
+    * Data of another file, or of a previous transfer, can't be sent to the host anymore
+      when a file is missing or smaller than expected.
+
+    * The size of the received packets and datasets is checked : incomplete datasets
+      are refused instead of being completed with the previous data.
+
+    * Buffer overflows and crashes fixed : GetPartialObject with large sizes, long USB
+      interface string, string and array bounds checks.
+
+* USB / transfers fixes :
+
+    * Fix a hang when the USB cable is unplugged during a transfer.
+
+    * GadgetFS mode : fix the cancel requests, don't exit on an USB bus reset anymore and
+      accept the non-ASCII USB strings.
+
+    * The write errors (disk full...) are now reported to the host.
+
+    * SendObjectInfo returns the real status. The previously sent file could be overwritten
+      if the new object could not be created.
+
+    * The data sent with a refused operation are dropped. They could be executed as
+      MTP commands.
+
+    * Fix the OpenSession response when a session is already open.
+
+    * Fix the battery level property description.
+
+* Files, folders and storage fixes :
+
+    * The file size is updated when a file is modified on the device during a session.
+
+    * "Date Created" is now the real creation date of the file, when supported by the kernel
+      and the file system.
+
+    * Emoji are supported in the file names.
+
+    * The names that are too long (more than 255 bytes in UTF-8) are refused instead of being
+      truncated.
+
+    * Pipes, sockets and devices are not opened anymore. They could block the daemon.
+
+    * Fix the files database after renaming or deleting objects : another file could be
+      accessed or deleted.
+
+    * Dangling symlinks and already deleted files are not added to the database with an empty
+      name anymore.
+
+    * Files can be sent to the root of a storage after an "unlock" command.
+
+    * Per storage GID : the UID value was used instead of the GID.
+
+    * TruncateObject uses the UID/GID of the storage.
+
+* Runtime commands (umtprd -cmd:COMMAND) fixes :
+
+    * Return an error instead of blocking when the daemon is not running.
+
+    * The commands work when the daemon is running as an unprivileged user.
+
+    * The quoted names are accepted by the "mount" and "unmount" commands.
+
+    * Storages added or removed at runtime : fix their object handles, and don't hide the
+      storages located after a removed one.
+
+* Many threads synchronization issues (deadlocks, use-after-free) and memory leaks fixed.
+
+* Automatic tests : new "make test" rule
+
+    The tests run on the build machine, without USB hardware or root access (Python 3.9 or
+    later needed). They are also executed by GitHub at each push.
+    Please see the README.md file for details.
+
+    Many thanks to all the contributors : Federico Fuga, Mario Peter, huangjf, Yury MonZon,
+    Fabien Proriol, Benedikt Humml, Johannes Schneider, Jeffy Chen, and to
+    Elodie Ng/QueryOptimiser for the report !
+
 Noteworthy changes in release v1.8.1 (2025-Oct-29)
 =================================================
 
