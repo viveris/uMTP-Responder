@@ -970,7 +970,7 @@ int build_objectproplist_dataset(mtp_ctx * ctx, void * buffer, int maxsize,fs_en
 	{
 		if(path)
 			free(path);
-		return 0;
+		return -1;
 	}
 
 	/* update the file size infomation */

@@ -453,26 +453,27 @@ int scan_and_add_folder(fs_handles_db * db, char * base, uint32_t parent, uint32
 		{
 			path = build_full_path(db, mtp_get_storage_root(db->mtp_ctx, entry->storage_id), entry);
 
+			// No path : symbolic link to a file located outside of the storage.
+			ret = -1;
 			if(path)
-			{
 				ret = stat64(path, &entrystat);
-				if(ret)
-				{
-					PRINT_DEBUG("scan_and_add_folder : discard entry %s - stat error", path);
-					entry->flags |= ENTRY_IS_DELETED;
-					if( entry->watch_descriptor != -1 )
-					{
-						inotify_handler_rmwatch( db->mtp_ctx, entry->watch_descriptor );
-						entry->watch_descriptor = -1;
-					}
-				}
-				else
-				{
-					entry->size = entrystat.st_size;
-				}
 
-				free(path);
+			if(ret)
+			{
+				PRINT_DEBUG("scan_and_add_folder : discard entry %s - no path or stat error", entry->name);
+				entry->flags |= ENTRY_IS_DELETED;
+				if( entry->watch_descriptor != -1 )
+				{
+					inotify_handler_rmwatch( db->mtp_ctx, entry->watch_descriptor );
+					entry->watch_descriptor = -1;
+				}
 			}
+			else
+			{
+				entry->size = entrystat.st_size;
+			}
+
+			free(path);
 		}
 	}while(entry);
 

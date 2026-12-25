@@ -99,6 +99,26 @@ static int get_file_info(mtp_ctx * ctx, const struct inotify_event *event, fs_en
 	return 0;
 }
 
+// Check that a new file is not a symbolic link to a file located outside of the storage.
+static int is_reachable_child(mtp_ctx * ctx, fs_entry * parent, const char * name)
+{
+	fs_entry child;
+	char * path;
+
+	memset( &child, 0, sizeof(child) );
+	child.parent = parent->handle;
+	child.storage_id = parent->storage_id;
+	child.name = (char *)name;
+
+	path = build_full_path( ctx->fs_db, mtp_get_storage_root( ctx, parent->storage_id ), &child );
+	if( !path )
+		return 0;
+
+	free( path );
+
+	return 1;
+}
+
 static void *inotify_gotsig(int sig, siginfo_t *info, void *ucontext)
 {
 	return NULL;
@@ -174,7 +194,11 @@ static void* inotify_thread(void* arg)
 							if ( get_file_info( ctx, event, entry, &fileinfo, 0 ) )
 							{
 								old_entry = search_entry(ctx->fs_db, &fileinfo, entry->handle, entry->storage_id);
-								if( !old_entry )
+								if( !old_entry && !is_reachable_child(ctx, entry, event->name) )
+								{
+									PRINT_DEBUG( "inotify_thread (IN_CREATE): %s is outside of the storage, ignored", event->name );
+								}
+								else if( !old_entry )
 								{
 									// If the entry is not in the db, add it and trigger an MTP_EVENT_OBJECT_ADDED event
 									new_entry = add_entry( ctx->fs_db, &fileinfo, entry->handle, entry->storage_id );
