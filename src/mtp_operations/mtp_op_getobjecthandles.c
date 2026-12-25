@@ -129,6 +129,9 @@ uint32_t mtp_op_GetObjectHandles(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hd
 		{
 			PRINT_WARN("MTP_OPERATION_GET_OBJECT_HANDLES : FOLDER ACCESS ERROR !");
 
+			if (tmp_str)
+				free(tmp_str);
+
 			pthread_mutex_unlock( &ctx->inotify_mutex );
 
 			return MTP_RESPONSE_ACCESS_DENIED;
