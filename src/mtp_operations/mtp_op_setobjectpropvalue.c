@@ -36,6 +36,26 @@
 #include "mtp_properties.h"
 #include "mtp_operations.h"
 
+// Check that the received string is complete and ends with its terminator.
+// The buffer still contains the previous data after it : they must not be used.
+static int is_string_complete(MTP_PACKET_HEADER * mtp_packet_hdr, int size)
+{
+	int ofs,len;
+
+	ofs = sizeof(MTP_PACKET_HEADER);
+
+	if( size < ofs + 1 )
+		return 0;
+
+	len = peek(mtp_packet_hdr, ofs, 1);    // Number of characters, with the terminator
+	ofs++;
+
+	if( !len || size < ofs + len * 2 )
+		return 0;
+
+	return peek(mtp_packet_hdr, ofs + (len - 1) * 2, 2) == 0;
+}
+
 uint32_t mtp_op_SetObjectPropValue(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr, int * size,uint32_t * ret_params, int * ret_params_size)
 {
 	uint32_t response_code;
@@ -56,9 +76,9 @@ uint32_t mtp_op_SetObjectPropValue(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_
 
 		case MTP_CONTAINER_TYPE_DATA:
 
-			// The string must be complete : the buffer still contains the previous data.
-			if( *size < (int)sizeof(MTP_PACKET_HEADER) + 1 ||
-				*size < (int)sizeof(MTP_PACKET_HEADER) + 1 + (int)peek(mtp_packet_hdr, sizeof(MTP_PACKET_HEADER), 1) * 2 )
+			if( ctx->SetObjectPropValue_Handle != 0xFFFFFFFF &&
+				ctx->SetObjectPropValue_PropCode == MTP_PROPERTY_OBJECT_FILE_NAME &&
+				!is_string_complete(mtp_packet_hdr, *size) )
 			{
 				ctx->SetObjectPropValue_Handle = 0xFFFFFFFF;
 				return MTP_RESPONSE_INVALID_DATASET;
