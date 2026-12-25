@@ -53,6 +53,23 @@ class Fixes(MtpTest):
         self.assertEqual(os.listdir(self.usb.path('main')), ['first'])
         self.assertEqual(self.usb.read('first'), b'hello')
 
+    def test_rename_does_not_use_the_previous_data(self):
+        handle = self.host.upload(self.main, 'first', b'hello')[1]
+        for name in (b'\0', b'\3' + 'abc'.encode('utf-16le'), b'\1a\0'):     # Empty, then without terminator
+            with self.subTest(name=name):
+                # A longer packet, still in the buffer when the name is received.
+                self.assertRefused(self.host.operation(0x9804, handle, 0xDC01, data=mtp_string('Z' * 100))[0])
+                self.assertCode(self.host.operation(0x9804, handle, 0xDC07, data=name)[0], INVALID_DATASET)
+                self.assertEqual(os.listdir(self.usb.path('main')), ['first'])
+        self.assertCode(self.host.rename(handle, 'abc'), OK)
+        self.assertEqual(os.listdir(self.usb.path('main')), ['abc'])
+
+    def test_set_property_errors(self):
+        handle = self.host.upload(self.main, 'first', b'hello')[1]
+        # The value is not a string : its first byte is not a length.
+        self.assertCode(self.host.operation(0x9804, handle, 0xDC03, data=b'\1\0')[0], INVALID_OBJECT_PROP_CODE)
+        self.assertCode(self.host.operation(0x9804, 0xFFFFFFFF, 0xDC07, data=b'\1')[0], INVALID_OBJECT_HANDLE)
+
     def test_short_packets_are_ignored(self):
         for size in (1, 4, 11):
             with self.subTest(size=size):
