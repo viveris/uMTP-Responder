@@ -649,6 +649,21 @@ static char * getObjectPropFilename(MTP_PACKET_HEADER * mtp_packet_hdr)
 	return filename;
 }
 
+// Check if another file already uses the new path.
+// The same file can be found if only the case of the name is changed on a case-insensitive file system.
+static int is_path_already_used(const char * old_path, const char * new_path)
+{
+	struct stat64 old_stat,new_stat;
+
+	if( lstat64(new_path, &new_stat) )
+		return errno != ENOENT;
+
+	if( lstat64(old_path, &old_stat) )
+		return 1;
+
+	return old_stat.st_dev != new_stat.st_dev || old_stat.st_ino != new_stat.st_ino;
+}
+
 int setObjectPropValue(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr, uint32_t handle,uint32_t prop_code)
 {
 	fs_entry * entry;
@@ -657,7 +672,7 @@ int setObjectPropValue(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr, uint32_
 	char * old_filename;
 	char * new_filename;
 	uint32_t response_code;
-	int ret;
+	int ret,already_used;
 
 	PRINT_DEBUG("setObjectPropValue : (Handle : 0x%.8X - Prop code : 0x%.4X )", handle, prop_code);
 
@@ -701,10 +716,14 @@ int setObjectPropValue(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr, uint32_
 				entry->name = old_filename;
 
 				ret = -1;
+				already_used = 0;
 
 				if(!set_storage_giduid(ctx, entry->storage_id))
 				{
-					ret = rename(path, path2);
+					// rename() silently replaces an existing file.
+					already_used = is_path_already_used(path, path2);
+					if( !already_used )
+						ret = rename(path, path2);
 				}
 				restore_giduid(ctx);
 
@@ -715,7 +734,7 @@ int setObjectPropValue(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr, uint32_
 					free(path);
 					free(path2);
 					free(new_filename);
-					return MTP_RESPONSE_GENERAL_ERROR;
+					return already_used ? MTP_RESPONSE_ACCESS_DENIED : MTP_RESPONSE_GENERAL_ERROR;
 				}
 
 				remove_entry(ctx->fs_db, entry);
